@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "updatedAt": "2026-12-16T15:05:05.307Z",
+  "updatedAt": "2026-12-16T15:10:56.896Z",
   "canonicalSpec": {
     "portraitWidth": 576,
     "portraitHeight": 1024,
@@ -12,7 +12,7 @@
   "totals": {
     "nations": 196,
     "totalSlots": 784,
-    "readyPortraits": 168,
+    "readyPortraits": 184,
     "readyClips": 4
   },
   "portraits": {
@@ -416,6 +416,22 @@
       "size": 128672,
       "sha16": "3c69021c87832091"
     },
+    "cz_female_1": {
+      "size": 177721,
+      "sha16": "913aa8590eef6e03"
+    },
+    "cz_female_2": {
+      "size": 151553,
+      "sha16": "dbd466e7c0183035"
+    },
+    "cz_male_1": {
+      "size": 116131,
+      "sha16": "2ce3a5711405fc78"
+    },
+    "cz_male_2": {
+      "size": 109846,
+      "sha16": "ea914997c67afd8d"
+    },
     "se_female_1": {
       "size": 115899,
       "sha16": "059278d4398b1f10"
@@ -687,6 +703,54 @@
     "kw_male_2": {
       "size": 101184,
       "sha16": "69e86cdaece0a857"
+    },
+    "pt_female_1": {
+      "size": 152848,
+      "sha16": "89dbd220ddecd124"
+    },
+    "pt_female_2": {
+      "size": 164079,
+      "sha16": "a55bcb0fd3104038"
+    },
+    "pt_male_1": {
+      "size": 125317,
+      "sha16": "5a8fbef2e7cefea6"
+    },
+    "pt_male_2": {
+      "size": 114264,
+      "sha16": "7110c44299a6f854"
+    },
+    "ua_female_1": {
+      "size": 165723,
+      "sha16": "70f212527d024f8f"
+    },
+    "ua_female_2": {
+      "size": 169881,
+      "sha16": "46d6ab9d1d7bf23e"
+    },
+    "ua_male_1": {
+      "size": 114248,
+      "sha16": "d3ace65c2d544914"
+    },
+    "ua_male_2": {
+      "size": 131095,
+      "sha16": "d77fd2e1df25b99f"
+    },
+    "co_female_1": {
+      "size": 151634,
+      "sha16": "c73506341c9040ff"
+    },
+    "co_female_2": {
+      "size": 140594,
+      "sha16": "ed8ef34557b9e14b"
+    },
+    "co_male_1": {
+      "size": 120851,
+      "sha16": "930adcd4e52e6f0a"
+    },
+    "co_male_2": {
+      "size": 133237,
+      "sha16": "576e4d8593c5d377"
     }
   },
   "clips": {
