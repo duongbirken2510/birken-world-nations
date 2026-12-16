@@ -375,25 +375,49 @@ async function ensureCreateImage916Chat(cdp, forceNewChat = false) {
     }
   }
 
-  if (!hasTextbox || !gate.href.includes('/project/')) {
+  if (!hasTextbox) {
     await cdp.send('Page.navigate', { url: 'https://flow.google.com/' });
     await sleep(3000);
-    await cdp.evalJs(`(() => {
+    const createImgRect = await cdp.evalJs(`(() => {
       const btn = [...document.querySelectorAll('button')].find((b) =>
         /Create Image|Tạo hình ảnh/i.test((b.innerText || '') + ' ' + (b.getAttribute('aria-label') || ''))
       );
-      if (btn) btn.click();
+      if (!btn) return null;
+      const r = btn.getBoundingClientRect();
+      return r.width > 4 ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
     })()`);
-    await sleep(2200);
+    if (createImgRect) {
+      await cdp.clickCenter(createImgRect);
+      await sleep(1800);
+    }
   }
 
-  // Ensure 9:16 aspect ratio if ratio selector is visible
-  await cdp.evalJs(`(() => {
-    const r916 = [...document.querySelectorAll('button, [role="option"], [role="menuitem"]')].find((b) =>
-      /^9:16$|Dọc.*9:16|Portrait.*9:16/i.test((b.innerText || '').trim())
-    );
-    if (r916) r916.click();
+  // Ensure 9:16 aspect ratio if ratio selector shows Auto / Tự động / 16:9 / 1:1
+  const ratioBtnRect = await cdp.evalJs(`(() => {
+    const btn = [...document.querySelectorAll('button')].find((b) => {
+      const lbl = ((b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '')).trim();
+      return /aspect_ratio|Tỷ lệ khung hình/i.test(lbl) && !/9:16/.test(lbl);
+    });
+    if (!btn) return null;
+    const r = btn.getBoundingClientRect();
+    return r.width > 4 ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
   })()`);
+  if (ratioBtnRect) {
+    await cdp.clickCenter(ratioBtnRect);
+    await sleep(600);
+    const opt916Rect = await cdp.evalJs(`(() => {
+      const opt = [...document.querySelectorAll('button, [role="option"], [role="menuitem"]')].find((b) =>
+        /9:16/.test(((b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '')).trim())
+      );
+      if (!opt) return null;
+      const r = opt.getBoundingClientRect();
+      return r.width > 4 ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
+    })()`);
+    if (opt916Rect) {
+      await cdp.clickCenter(opt916Rect);
+      await sleep(500);
+    }
+  }
 }
 
 async function collectAsbImageBases(cdp) {
@@ -552,6 +576,42 @@ async function submitFlowImagePrompt(cdp, promptText) {
       const cur2 = await collectAsbImageBases(cdp);
       newBases = cur2.filter((b) => !beforeBases.has(b));
       break;
+    }
+
+    // Auto-detect Flow daily model quota prompt and click "Switch to Nano Banana Pro / 2.1 / 2 Lite"
+    const quotaState = await cdp.evalJs(`(() => {
+      const tail = (document.body.innerText || '').slice(-1600);
+      if (!/reached your daily image limit|hạn mức hình ảnh hằng ngày/i.test(tail)) {
+        return { hit: false };
+      }
+      const radios = [...document.querySelectorAll('[role="radio"], button, label')].filter((el) => {
+        const txt = ((el.innerText || '') + ' ' + (el.getAttribute('aria-label') || '')).trim();
+        const r = el.getBoundingClientRect();
+        return r.width > 20 && r.height > 16 && /Switch to.*Nano Banana|Chuyển sang.*Nano Banana/i.test(txt);
+      });
+      if (!radios.length) return { hit: true, switchRect: null };
+      // Prefer Pro -> 2.1 -> 2 Lite, pick the bottom-most visible suggestion
+      const target =
+        [...radios].reverse().find((el) => /Pro/i.test(el.innerText || '')) ||
+        [...radios].reverse().find((el) => /2\\.1/i.test(el.innerText || '')) ||
+        radios[radios.length - 1];
+      const r = target.getBoundingClientRect();
+      return {
+        hit: true,
+        label: (target.innerText || '').replace(/\\s+/g, ' ').trim(),
+        switchRect: { x: r.left, y: r.top, width: r.width, height: r.height },
+      };
+    })()`);
+
+    if (quotaState?.hit) {
+      if (quotaState.switchRect) {
+        console.log(`    🔄 Model quota reached -> auto-clicking "${quotaState.label}"...`);
+        await cdp.clickCenter(quotaState.switchRect);
+        await sleep(3500);
+        // After switching inline, Flow either auto-generates or leaves composer ready; continue polling
+        continue;
+      }
+      throw new Error('ALL_MODELS_DAILY_QUOTA_REACHED');
     }
 
     const isBusy = await cdp.evalJs(`(() => {
@@ -750,6 +810,11 @@ async function main() {
           break;
         } catch (err) {
           const msg = String(err?.message || err);
+          if (msg.includes('ALL_MODELS_DAILY_QUOTA_REACHED')) {
+            console.log('[QUOTA_PAUSE] All available Flow image models reached daily quota. Saving checkpoint cleanly.');
+            syncToGitHub([]);
+            process.exit(0);
+          }
           if (msg.includes('CAPTCHA') || msg.includes('SIGNED_OUT')) {
             console.error(`[STOP] Halted immediately due to auth/challenge gate: ${msg}`);
             process.exit(2);
