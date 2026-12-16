@@ -1,0 +1,9 @@
+node_modules/
+dist/
+tmp/
+raw_flow/
+*.raw.jpg
+*.raw.png
+*.raw.mp4
+.DS_Store
+Thumbs.db

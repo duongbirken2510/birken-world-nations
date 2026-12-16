@@ -1,0 +1,35 @@
+{
+  "name": "@birken/world-nations",
+  "version": "1.0.0",
+  "description": "Shared 195+ World Nations Registry, International Calling & ISO Code Matcher, Crisp Offline Flags, and Canonical Scale-Locked 4-Character (2 Male + 2 Female) Portrait & Motion Video Library for TikTok LIVE Interactive Games.",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./data": "./data/nations.json"
+  },
+  "scripts": {
+    "build:data": "node scripts/build-nations-dataset.mjs",
+    "fetch:flags": "node scripts/download-all-flags.mjs",
+    "validate": "npx tsx scripts/validate-library.ts",
+    "normalize:portrait": "python scripts/normalize_character_scale.py",
+    "generate:flow": "node scripts/generate-flow-nations.mjs"
+  },
+  "keywords": [
+    "world-nations",
+    "195-countries",
+    "calling-codes",
+    "iso-3166",
+    "flags",
+    "cultural-ambassadors",
+    "tiktok-live"
+  ],
+  "author": "Duong Birken <https://duongbirken.deta.vn>",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
