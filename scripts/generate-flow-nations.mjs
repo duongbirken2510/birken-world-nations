@@ -203,6 +203,24 @@ class FlowPageCdpClient {
     this.pending = new Map();
   }
 
+  static async recycleFreshFlowTab(port = CDP_PORT) {
+    const listRes = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(5000) });
+    const oldTabs = listRes.ok ? await listRes.json() : [];
+    const newRes = await fetch(`http://127.0.0.1:${port}/json/new?https://flow.google.com/`, {
+      method: 'PUT',
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!newRes.ok) throw new Error('Could not open fresh Flow tab via CDP /json/new');
+    const newTab = await newRes.json();
+    for (const t of oldTabs) {
+      if (t.type === 'page' && /flow\.google\.com/i.test(t.url) && t.id !== newTab.id) {
+        await fetch(`http://127.0.0.1:${port}/json/close/${t.id}`).catch(() => {});
+      }
+    }
+    await sleep(3500);
+    return FlowPageCdpClient.connectToActiveFlowTab(port);
+  }
+
   static async connectToActiveFlowTab(port = CDP_PORT) {
     const res = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(4000) });
     if (!res.ok) throw new Error(`Cannot reach Chrome CDP on 127.0.0.1:${port}`);
@@ -580,7 +598,7 @@ async function submitFlowImagePrompt(cdp, promptText) {
 
     // Auto-detect Flow daily model quota prompt and click "Switch to Nano Banana Pro / 2.1 / 2 Lite"
     const quotaState = await cdp.evalJs(`(() => {
-      const tail = (document.body.innerText || '').slice(-1600);
+      const tail = ((document.body && document.body.innerText) || '').slice(-1600);
       if (!/reached your daily image limit|hạn mức hình ảnh hằng ngày/i.test(tail)) {
         return { hit: false };
       }
@@ -726,7 +744,7 @@ async function main() {
     return;
   }
 
-  const cdp = await FlowPageCdpClient.connectToActiveFlowTab(CDP_PORT);
+  let cdp = await FlowPageCdpClient.connectToActiveFlowTab(CDP_PORT);
   try {
     const gate = await inspectGate(cdp);
     if (!gate?.ok) {
@@ -752,6 +770,7 @@ async function main() {
 
     let completedNationsInRun = 0;
     let promptsSubmittedSinceReset = 0;
+    let nationsSinceTabRecycle = 0;
     const existingHashes = collectExistingPortraitHashes();
 
     for (const nation of targetNations) {
@@ -766,7 +785,14 @@ async function main() {
       const needMale = opts.force || !fs.existsSync(m1Out) || !fs.existsSync(m2Out);
       if (!needFemale && !needMale) continue;
 
-      if (promptsSubmittedSinceReset >= 10) {
+      if (nationsSinceTabRecycle >= 12) {
+        console.log('  ♻️ Recycling fresh Google Flow tab (every 12 nations) to release Chrome renderer RAM...');
+        cdp.close();
+        cdp = await FlowPageCdpClient.recycleFreshFlowTab(CDP_PORT);
+        await ensureCreateImage916Chat(cdp, false);
+        nationsSinceTabRecycle = 0;
+        promptsSubmittedSinceReset = 0;
+      } else if (promptsSubmittedSinceReset >= 8) {
         console.log('  🔄 Opening fresh Flow chat thread to keep DOM fast...');
         await ensureCreateImage916Chat(cdp, true);
         promptsSubmittedSinceReset = 0;
@@ -825,13 +851,22 @@ async function main() {
             console.error(`  ❌ Skipping ${nation.iso2} after 2 failed retries.`);
             break;
           }
-          await ensureCreateImage916Chat(cdp, true);
+          if (msg.includes('CDP timeout') || msg.includes('WebSocket closed')) {
+            console.log('  ♻️ Recovering from hung renderer by recycling a fresh Google Flow tab...');
+            cdp.close();
+            cdp = await FlowPageCdpClient.recycleFreshFlowTab(CDP_PORT);
+            await ensureCreateImage916Chat(cdp, false);
+            nationsSinceTabRecycle = 0;
+          } else {
+            await ensureCreateImage916Chat(cdp, true);
+          }
           promptsSubmittedSinceReset = 0;
         }
       }
 
       if (fs.existsSync(f1Out) && fs.existsSync(f2Out) && fs.existsSync(m1Out) && fs.existsSync(m2Out)) {
         completedNationsInRun += 1;
+        nationsSinceTabRecycle += 1;
         const elapsedSec = ((Date.now() - startTs) / 1000).toFixed(1);
         const manifest = rebuildMediaManifest();
         console.log(
