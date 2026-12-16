@@ -3,15 +3,17 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const DATA_PATH = path.join(ROOT, 'data', 'nations.json');
 const MANIFEST_PATH = path.join(ROOT, 'data', 'media-manifest.json');
 const PORTRAITS_DIR = path.join(ROOT, 'assets', 'portraits');
+const VIDEOS_DIR = path.join(ROOT, 'assets', 'videos');
 const RAW_DIR = path.join(ROOT, 'raw_flow');
 const CLIPS_STAGING_DIR = path.join(ROOT, 'tmp', 'release-clips');
+const CDP_PORT = Number(process.env.AGY_FLOW_CDP_PORT) || 9422;
 
 const SHARED_CACHE_CLIPS_DIR =
   process.platform === 'win32'
@@ -31,6 +33,7 @@ const SHARED_CACHE_CLIPS_DIR =
       );
 
 fs.mkdirSync(PORTRAITS_DIR, { recursive: true });
+fs.mkdirSync(VIDEOS_DIR, { recursive: true });
 fs.mkdirSync(RAW_DIR, { recursive: true });
 fs.mkdirSync(CLIPS_STAGING_DIR, { recursive: true });
 fs.mkdirSync(SHARED_CACHE_CLIPS_DIR, { recursive: true });
@@ -42,10 +45,10 @@ function parseArgs(argv) {
     countries: '',
     wave: 0,
     all: false,
-    stage: 'both', // 'portraits' | 'videos' | 'both'
-    limit: 0,
+    stage: 'portraits', // 'portraits' | 'videos' | 'both'
+    limitNations: 0,
     push: false,
-    syncEvery: 4,
+    syncEveryNations: 4,
     force: false,
   };
   for (const arg of argv) {
@@ -55,8 +58,8 @@ function parseArgs(argv) {
     else if (arg.startsWith('--countries=')) opts.countries = arg.slice('--countries='.length);
     else if (arg.startsWith('--wave=')) opts.wave = Number(arg.slice('--wave='.length)) || 0;
     else if (arg.startsWith('--stage=')) opts.stage = arg.slice('--stage='.length);
-    else if (arg.startsWith('--limit=')) opts.limit = Number(arg.slice('--limit='.length)) || 0;
-    else if (arg.startsWith('--sync-every=')) opts.syncEvery = Number(arg.slice('--sync-every='.length)) || 4;
+    else if (arg.startsWith('--limit=')) opts.limitNations = Number(arg.slice('--limit='.length)) || 0;
+    else if (arg.startsWith('--sync-every=')) opts.syncEveryNations = Number(arg.slice('--sync-every='.length)) || 4;
   }
   return opts;
 }
@@ -88,12 +91,22 @@ export function rebuildMediaManifest() {
           sha16: sha256Short(pFile),
         };
       }
+      const cVideos = path.join(VIDEOS_DIR, `${key}.mp4`);
       const cStaging = path.join(CLIPS_STAGING_DIR, `${key}.mp4`);
       const cShared = path.join(SHARED_CACHE_CLIPS_DIR, `${key}.mp4`);
-      const activeClip = fs.existsSync(cStaging) ? cStaging : fs.existsSync(cShared) ? cShared : null;
+      const activeClip = fs.existsSync(cVideos)
+        ? cVideos
+        : fs.existsSync(cStaging)
+          ? cStaging
+          : fs.existsSync(cShared)
+            ? cShared
+            : null;
       if (activeClip && fs.statSync(activeClip).size > 20000) {
         if (!fs.existsSync(cShared)) {
           fs.copyFileSync(activeClip, cShared);
+        }
+        if (!fs.existsSync(cVideos)) {
+          fs.copyFileSync(activeClip, cVideos);
         }
         clips[key] = {
           size: fs.statSync(activeClip).size,
@@ -128,48 +141,10 @@ export function rebuildMediaManifest() {
   return manifest;
 }
 
-function encodeCanonicalClip432x768(rawMp4Path, outMp4Path, trimSeconds = 5.2) {
-  const filterComplex =
-    `[0:v]trim=0:${trimSeconds.toFixed(2)},setpts=PTS-STARTPTS,` +
-    `scale=432:768:force_original_aspect_ratio=increase:flags=lanczos,crop=432:768,fps=24,setsar=1,` +
-    `split=2[fwd][rev0];[rev0]reverse[rev];[fwd][rev]concat=n=2:v=1:a=0[vout]`;
-
-  const res = spawnSync(
-    'ffmpeg',
-    [
-      '-y',
-      '-v',
-      'error',
-      '-i',
-      rawMp4Path,
-      '-filter_complex',
-      filterComplex,
-      '-map',
-      '[vout]',
-      '-an',
-      '-c:v',
-      'libx264',
-      '-preset',
-      'medium',
-      '-crf',
-      '25',
-      '-pix_fmt',
-      'yuv420p',
-      '-movflags',
-      '+faststart',
-      outMp4Path,
-    ],
-    { encoding: 'utf8' }
-  );
-  if (res.status !== 0) {
-    throw new Error(`FFmpeg 432x768 encode failed: ${res.stderr}`);
-  }
-}
-
-function syncToGitHub(pendingClipsToUpload) {
+function syncToGitHub(pendingClipsToUpload = []) {
   const manifest = rebuildMediaManifest();
   console.log(
-    `[Sync] Manifest: ${manifest.totals.readyPortraits}/${manifest.totals.totalSlots} portraits, ${manifest.totals.readyClips}/${manifest.totals.totalSlots} clips.`
+    `[Sync] Manifest: ${manifest.totals.readyPortraits}/${manifest.totals.totalSlots} portraits (${Math.floor(manifest.totals.readyPortraits / 4)}/196 nations), ${manifest.totals.readyClips}/${manifest.totals.totalSlots} clips.`
   );
 
   const validClips = pendingClipsToUpload.filter((p) => fs.existsSync(p) && fs.statSync(p).size > 20000);
@@ -198,14 +173,17 @@ function syncToGitHub(pendingClipsToUpload) {
   }
 
   spawnSync('git', ['add', 'assets/portraits', 'data/media-manifest.json'], { cwd: ROOT });
-  const diff = spawnSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' });
+  const diff = spawnSync('git', ['status', '--porcelain', 'assets/portraits', 'data/media-manifest.json'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
   if (diff.stdout && diff.stdout.trim().length > 0) {
     spawnSync(
       'git',
       [
         'commit',
         '-m',
-        `feat(media): sync canonical portraits (${manifest.totals.readyPortraits}) and clips (${manifest.totals.readyClips})`,
+        `feat(media): sync canonical 576x1024 portraits (${manifest.totals.readyPortraits}/784)`,
       ],
       { cwd: ROOT, stdio: 'inherit' }
     );
@@ -213,47 +191,229 @@ function syncToGitHub(pendingClipsToUpload) {
   }
 }
 
-async function ensureActiveFlowChatEditor(page) {
-  const url = page.url();
-  if (!url.includes('/project/')) {
-    await page.goto('https://flow.google.com/', { waitUntil: 'domcontentloaded', timeout: 45000 });
-    await sleep(1800);
-    const createImgBtn = page.locator('button:has-text("Create Image")').first();
-    if (await createImgBtn.isVisible().catch(() => false)) {
-      await createImgBtn.click();
-      await sleep(1200);
-      const ratioBtn = page.locator('button:has-text("aspect_ratio"), button:has-text("Tỷ lệ khung hình")').first();
-      if (await ratioBtn.isVisible().catch(() => false)) {
-        await ratioBtn.click();
-        await sleep(600);
-        const r916 = page.locator('button:has-text("9:16")').first();
-        if (await r916.isVisible().catch(() => false)) {
-          await r916.click();
-          await sleep(500);
-        }
-      }
+/**
+ * Direct Page-Level CDP Client (Node 24 native WebSocket)
+ * Coexists peacefully with agy-google-flow MCP server on 127.0.0.1:9422 without browser-level WebSocket hang-ups.
+ */
+class FlowPageCdpClient {
+  constructor(wsUrl) {
+    this.wsUrl = wsUrl;
+    this.ws = null;
+    this.nextId = 1;
+    this.pending = new Map();
+  }
+
+  static async connectToActiveFlowTab(port = CDP_PORT) {
+    const res = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(4000) });
+    if (!res.ok) throw new Error(`Cannot reach Chrome CDP on 127.0.0.1:${port}`);
+    const tabs = await res.json();
+    const flowTab =
+      tabs.find((t) => t.type === 'page' && /flow\.google\.com\/project\//i.test(t.url)) ||
+      tabs.find((t) => t.type === 'page' && /flow\.google\.com|labs\.google/i.test(t.url));
+    if (!flowTab || !flowTab.webSocketDebuggerUrl) {
+      throw new Error('No active Google Flow tab found on persistent Chrome profile (port ' + port + ').');
     }
+    const client = new FlowPageCdpClient(flowTab.webSocketDebuggerUrl);
+    await client.open();
+    return client;
+  }
+
+  async open() {
+    await new Promise((resolve, reject) => {
+      const ws = new WebSocket(this.wsUrl);
+      this.ws = ws;
+      ws.onopen = () => resolve();
+      ws.onerror = (err) => reject(err);
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data));
+          if (msg.id && this.pending.has(msg.id)) {
+            const { resolve: r, reject: j } = this.pending.get(msg.id);
+            this.pending.delete(msg.id);
+            if (msg.error) j(new Error(msg.error.message || JSON.stringify(msg.error)));
+            else r(msg.result);
+          }
+        } catch {}
+      };
+      ws.onclose = () => {
+        for (const { reject: j } of this.pending.values()) {
+          j(new Error('CDP WebSocket closed'));
+        }
+        this.pending.clear();
+      };
+    });
+    await this.send('Runtime.enable');
+    await this.send('Page.enable');
+    await this.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+  }
+
+  close() {
+    try {
+      this.ws?.close();
+    } catch {}
+  }
+
+  send(method, params = {}, timeoutMs = 45000) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`CDP timeout on ${method}`));
+      }, timeoutMs);
+      this.pending.set(id, {
+        resolve: (val) => {
+          clearTimeout(timer);
+          resolve(val);
+        },
+        reject: (err) => {
+          clearTimeout(timer);
+          reject(err);
+        },
+      });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  async evalJs(expression) {
+    const res = await this.send('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (res?.exceptionDetails) {
+      throw new Error(
+        `JS eval error: ${res.exceptionDetails.text || ''} ${res.exceptionDetails.exception?.description || ''}`
+      );
+    }
+    return res?.result?.value;
+  }
+
+  async clickCenter(rect) {
+    if (!rect || !rect.width || !rect.height) return false;
+    const x = Math.round(rect.x + rect.width / 2);
+    const y = Math.round(rect.y + rect.height / 2);
+    await this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 });
+    await sleep(40);
+    await this.send('Input.dispatchMouseEvent', {
+      type: 'mousePressed',
+      x,
+      y,
+      button: 'left',
+      buttons: 1,
+      clickCount: 1,
+    });
+    await sleep(45);
+    await this.send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      x,
+      y,
+      button: 'left',
+      buttons: 0,
+      clickCount: 1,
+    });
+    return true;
   }
 }
 
-async function collectAsbImageBases(page) {
-  return page.evaluate(() => {
+async function inspectGate(cdp) {
+  return cdp.evalJs(`(() => {
+    const href = location.href || '';
+    if (href.includes('accounts.google.com')) {
+      return { ok: false, reason: 'SIGNED_OUT_GOOGLE_LOGIN' };
+    }
+    if (href.includes('/sorry/index') || href.includes('ipv4.google.com/sorry')) {
+      return { ok: false, reason: 'CAPTCHA_CHALLENGE_DETECTED' };
+    }
+    const isVis = (el) => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 4 || r.height < 4) return false;
+      const st = window.getComputedStyle(el);
+      return st.display !== 'none' && st.visibility !== 'hidden' && Number(st.opacity || '1') > 0.05;
+    };
+    const challengeFrames = Array.from(
+      document.querySelectorAll(
+        'iframe[src*="recaptcha/api2/bframe"], iframe[src*="recaptcha/enterprise/bframe"], iframe[src*="hcaptcha.com"], iframe[src*="challenges.cloudflare.com"]'
+      )
+    );
+    const activeChallenge = challengeFrames.some((frame) => {
+      const r = frame.getBoundingClientRect();
+      return isVis(frame) && r.width > 220 && r.height > 220;
+    });
+    if (activeChallenge) {
+      return { ok: false, reason: 'CAPTCHA_CHALLENGE_DETECTED' };
+    }
+    return { ok: true, href, title: document.title || '' };
+  })()`);
+}
+
+async function ensureCreateImage916Chat(cdp, forceNewChat = false) {
+  const gate = await inspectGate(cdp);
+  if (!gate?.ok) throw new Error(gate?.reason || 'AUTH_OR_CHALLENGE_GATE');
+
+  const hasTextbox = await cdp.evalJs(`(() => {
+    const isVis = (el) => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 10 && r.height > 10;
+    };
+    return [...document.querySelectorAll('div[role="textbox"], textarea')].some(isVis);
+  })()`);
+
+  if (forceNewChat) {
+    const newChatRect = await cdp.evalJs(`(() => {
+      const btn = [...document.querySelectorAll('button')].find((b) =>
+        /Cuộc trò chuyện mới|New chat/i.test(((b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '')).trim())
+      );
+      if (!btn) return null;
+      const r = btn.getBoundingClientRect();
+      return { x: r.left, y: r.top, width: r.width, height: r.height };
+    })()`);
+    if (newChatRect) {
+      await cdp.clickCenter(newChatRect);
+      await sleep(1800);
+    }
+  }
+
+  if (!hasTextbox || !gate.href.includes('/project/')) {
+    await cdp.send('Page.navigate', { url: 'https://flow.google.com/' });
+    await sleep(3000);
+    await cdp.evalJs(`(() => {
+      const btn = [...document.querySelectorAll('button')].find((b) =>
+        /Create Image|Tạo hình ảnh/i.test((b.innerText || '') + ' ' + (b.getAttribute('aria-label') || ''))
+      );
+      if (btn) btn.click();
+    })()`);
+    await sleep(2200);
+  }
+
+  // Ensure 9:16 aspect ratio if ratio selector is visible
+  await cdp.evalJs(`(() => {
+    const r916 = [...document.querySelectorAll('button, [role="option"], [role="menuitem"]')].find((b) =>
+      /^9:16$|Dọc.*9:16|Portrait.*9:16/i.test((b.innerText || '').trim())
+    );
+    if (r916) r916.click();
+  })()`);
+}
+
+async function collectAsbImageBases(cdp) {
+  return cdp.evalJs(`(() => {
     const out = [];
     for (const img of document.querySelectorAll('img')) {
       const s = img.currentSrc || img.src || '';
       if (s.includes('/asb/')) {
-        const base = s.replace(/=s\d+.*$/, '');
+        const base = s.replace(/=s\\d+.*$/, '');
         if (!out.includes(base)) out.push(base);
       }
     }
     return out;
-  });
+  })()`);
 }
 
-async function downloadInPageBuffer(page, url, outPath) {
-  const b64 = await page.evaluate(async (u) => {
-    const r = await fetch(u, { credentials: 'include' });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+async function downloadImageViaCdp(cdp, url, outPath) {
+  const b64 = await cdp.evalJs(`(async () => {
+    const r = await fetch(${JSON.stringify(url)}, { credentials: 'include' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
     const ab = await r.arrayBuffer();
     const bytes = new Uint8Array(ab);
     let binary = '';
@@ -261,53 +421,216 @@ async function downloadInPageBuffer(page, url, outPath) {
       binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     }
     return btoa(binary);
-  }, url);
+  })()`);
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, Buffer.from(b64, 'base64'));
 }
 
-async function generateDualGenderPortraitsViaFlowChat(page, inspectAuthState, promptText, outSlot1, outSlot2) {
-  const auth = await inspectAuthState(page);
-  if (auth.blockedByChallenge || !auth.signedIn) {
-    throw new Error('AUTH_OR_CHALLENGE_GATE');
+async function submitFlowImagePrompt(cdp, promptText) {
+  const gate = await inspectGate(cdp);
+  if (!gate?.ok) throw new Error(gate?.reason || 'AUTH_OR_CHALLENGE_GATE');
+
+  const beforeBases = new Set(await collectAsbImageBases(cdp));
+  const fullPrompt = `Create a 9:16 vertical portrait: ${promptText}`;
+
+  // Clear existing prompt cleanly via trusted mouse click on Clear button if visible
+  const clearRect = await cdp.evalJs(`(() => {
+    const clearBtn = [...document.querySelectorAll('button')].find((b) =>
+      /Xoá câu lệnh|Clear prompt/i.test(((b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '')).trim())
+    );
+    if (!clearBtn) return null;
+    const r = clearBtn.getBoundingClientRect();
+    return r.width > 4 ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
+  })()`);
+  if (clearRect) {
+    await cdp.clickCenter(clearRect);
+    await sleep(250);
   }
-  await ensureActiveFlowChatEditor(page);
-  const beforeBases = new Set(await collectAsbImageBases(page));
 
-  const box = page.locator('div[role="textbox"]').last();
-  await box.click();
-  await box.fill(`Create a 9:16 vertical portrait: ${promptText}`);
-  await sleep(350);
-  await page.locator('button[type="submit"]').last().click();
+  const tbRect = await cdp.evalJs(`(() => {
+    const isVis = (el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 20 && r.height > 12;
+    };
+    const boxes = [...document.querySelectorAll('div[role="textbox"], [contenteditable="true"], textarea')].filter(isVis);
+    if (!boxes.length) return null;
+    const tb = boxes[boxes.length - 1];
+    const r = tb.getBoundingClientRect();
+    return { x: r.left, y: r.top, width: r.width, height: r.height };
+  })()`);
 
-  const deadline = Date.now() + 180_000;
+  if (!tbRect) {
+    throw new Error('FLOW_TEXTBOX_NOT_FOUND');
+  }
+
+  await cdp.clickCenter(tbRect);
+  await sleep(150);
+
+  // Select any remaining text and clear
+  await cdp.evalJs(`(() => {
+    const isVis = (el) => { const r = el.getBoundingClientRect(); return r.width > 20 && r.height > 12; };
+    const boxes = [...document.querySelectorAll('div[role="textbox"], [contenteditable="true"], textarea')].filter(isVis);
+    const tb = boxes[boxes.length - 1];
+    if (tb) {
+      tb.focus();
+      const sel = window.getSelection();
+      if (sel && tb.getAttribute('role') === 'textbox' && (tb.innerText || '').trim().length > 0) {
+        const range = document.createRange();
+        range.selectNodeContents(tb);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        document.execCommand('delete', false, null);
+      }
+    }
+  })()`);
+  await sleep(120);
+
+  // Native CDP Input.insertText works across Slate/ProseMirror/Lexical & React inputs
+  await cdp.send('Input.insertText', { text: fullPrompt });
+  await sleep(500);
+
+  for (let clickTry = 0; clickTry < 3; clickTry++) {
+    const subRect = await cdp.evalJs(`(() => {
+      const subs = [...document.querySelectorAll('button.generate-icon-button, button[type="submit"]')];
+      const sub = subs[subs.length - 1];
+      if (!sub || sub.disabled) return null;
+      const r = sub.getBoundingClientRect();
+      return r.width > 4 ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
+    })()`);
+
+    if (subRect) {
+      await cdp.clickCenter(subRect);
+    } else {
+      await cdp.send('Input.dispatchKeyEvent', {
+        type: 'keyDown',
+        key: 'Enter',
+        code: 'Enter',
+        windowsVirtualKeyCode: 13,
+      });
+      await cdp.send('Input.dispatchKeyEvent', {
+        type: 'keyUp',
+        key: 'Enter',
+        code: 'Enter',
+        windowsVirtualKeyCode: 13,
+      });
+    }
+
+    await sleep(1600);
+    const remainingLen = await cdp.evalJs(`(() => {
+      const isVis = (el) => { const r = el.getBoundingClientRect(); return r.width > 20 && r.height > 12; };
+      const boxes = [...document.querySelectorAll('div[role="textbox"], [contenteditable="true"], textarea')].filter(isVis);
+      const tb = boxes[boxes.length - 1];
+      return tb ? (tb.innerText || '').trim().length : 0;
+    })()`);
+    if (remainingLen < 25) break;
+  }
+
+  const deadline = Date.now() + 150_000;
   let newBases = [];
+  let sawGenerating = false;
+
   while (Date.now() < deadline) {
     await sleep(3000);
-    const gate = await inspectAuthState(page);
-    if (gate.blockedByChallenge) throw new Error('CAPTCHA_CHALLENGE_DETECTED');
-    const cur = await collectAsbImageBases(page);
+    const midGate = await inspectGate(cdp);
+    if (!midGate?.ok) throw new Error(midGate?.reason || 'CAPTCHA_CHALLENGE_DETECTED');
+
+    const cur = await collectAsbImageBases(cdp);
     newBases = cur.filter((b) => !beforeBases.has(b));
-    if (newBases.length >= 2) break;
-    const stopVisible = await page.locator('button:has-text("Dừng"), button:has-text("Stop")').isVisible().catch(() => false);
-    if (!stopVisible && newBases.length >= 1) break;
+    if (newBases.length >= 2) {
+      await sleep(700);
+      const cur2 = await collectAsbImageBases(cdp);
+      newBases = cur2.filter((b) => !beforeBases.has(b));
+      break;
+    }
+
+    const isBusy = await cdp.evalJs(`(() => {
+      return [...document.querySelectorAll('button')].some((b) =>
+        /Dừng|Stop|Cancel/i.test(((b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '')).trim())
+      );
+    })()`);
+    if (isBusy) sawGenerating = true;
+    if (sawGenerating && !isBusy && newBases.length >= 1) {
+      // Wait 2.2s after Stop button disappears so the 2nd variation <img> finishes decoding its /asb/ src
+      await sleep(2200);
+      const curFinal = await collectAsbImageBases(cdp);
+      newBases = curFinal.filter((b) => !beforeBases.has(b));
+      break;
+    }
   }
 
   if (newBases.length === 0) {
     throw new Error('NO_NEW_IMAGES_RETURNED');
   }
+  return newBases;
+}
 
-  const raw1 = path.join(RAW_DIR, `${path.basename(outSlot1, '.jpg')}.raw.jpg`);
-  await downloadInPageBuffer(page, `${newBases[0]}=s1600`, raw1);
-  execFileSync('python', [path.join(ROOT, 'scripts', 'normalize_character_scale.py'), '--in', raw1, '--out', outSlot1]);
-  try { fs.unlinkSync(raw1); } catch {}
+function collectExistingPortraitHashes() {
+  const hashes = new Set();
+  if (!fs.existsSync(PORTRAITS_DIR)) return hashes;
+  for (const f of fs.readdirSync(PORTRAITS_DIR)) {
+    if (!f.endsWith('.jpg')) continue;
+    const p = path.join(PORTRAITS_DIR, f);
+    try {
+      if (fs.statSync(p).size > 8000) {
+        hashes.add(sha256Short(p));
+      }
+    } catch {}
+  }
+  return hashes;
+}
 
-  if (outSlot2) {
-    const secondBase = newBases[1] || newBases[0];
-    const raw2 = path.join(RAW_DIR, `${path.basename(outSlot2, '.jpg')}.raw.jpg`);
-    await downloadInPageBuffer(page, `${secondBase}=s1600`, raw2);
-    execFileSync('python', [path.join(ROOT, 'scripts', 'normalize_character_scale.py'), '--in', raw2, '--out', outSlot2]);
-    try { fs.unlinkSync(raw2); } catch {}
+async function normalizeAndSavePortrait(cdp, imageBaseUrl, outPath, existingHashes) {
+  const rawPath = path.join(RAW_DIR, `${path.basename(outPath, '.jpg')}.raw.jpg`);
+  await downloadImageViaCdp(cdp, `${imageBaseUrl}=s1600`, rawPath);
+  const tmpOut = `${outPath}.tmp.jpg`;
+  execFileSync('python', [
+    path.join(ROOT, 'scripts', 'normalize_character_scale.py'),
+    '--in',
+    rawPath,
+    '--out',
+    tmpOut,
+  ]);
+  try {
+    fs.unlinkSync(rawPath);
+  } catch {}
+  if (!fs.existsSync(tmpOut) || fs.statSync(tmpOut).size < 12000) {
+    try { fs.unlinkSync(tmpOut); } catch {}
+    throw new Error(`Normalized portrait too small or missing: ${outPath}`);
+  }
+  const newHash = sha256Short(tmpOut);
+  if (existingHashes && existingHashes.has(newHash)) {
+    try { fs.unlinkSync(tmpOut); } catch {}
+    throw new Error(`DUPLICATE_PORTRAIT_SHA_REJECTED (${newHash})`);
+  }
+  fs.renameSync(tmpOut, outPath);
+  if (existingHashes) existingHashes.add(newHash);
+}
+
+async function generateGenderPairForNation(cdp, prompt1, prompt2, out1, out2, force, existingHashes) {
+  const need1 = force || !fs.existsSync(out1);
+  const need2 = force || !fs.existsSync(out2);
+  if (!need1 && !need2) return;
+
+  if (need1 && !need2) {
+    const bases = await submitFlowImagePrompt(cdp, prompt2);
+    await normalizeAndSavePortrait(cdp, bases[0], out1, existingHashes);
+    return;
+  }
+  if (!need1 && need2) {
+    const bases = await submitFlowImagePrompt(cdp, prompt2);
+    await normalizeAndSavePortrait(cdp, bases[0], out2, existingHashes);
+    return;
+  }
+
+  const bases1 = await submitFlowImagePrompt(cdp, prompt1);
+  await normalizeAndSavePortrait(cdp, bases1[0], out1, existingHashes);
+
+  if (bases1.length >= 2 && bases1[1] !== bases1[0]) {
+    await normalizeAndSavePortrait(cdp, bases1[1], out2, existingHashes);
+  } else {
+    // Run distinct Tier 2/3 royal gala prompt so slot 2 is never an identical duplicate of slot 1!
+    const bases2 = await submitFlowImagePrompt(cdp, prompt2);
+    await normalizeAndSavePortrait(cdp, bases2[0], out2, existingHashes);
   }
 }
 
@@ -319,110 +642,128 @@ async function main() {
     return;
   }
 
-  const pluginDir = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'agy-google-flow', 'src');
-  const { ensureFlowPage, inspectAuthState } = await import(
-    pathToFileURL(path.join(pluginDir, 'chrome-session.mjs')).href
-  );
-  const { flowGenerateVideo } = await import(
-    pathToFileURL(path.join(pluginDir, 'flow-automation.mjs')).href
-  );
-
-  const { page } = await ensureFlowPage({ navigateToFlow: true, bringToFront: false });
-  const auth = await inspectAuthState(page);
-  if (!auth.signedIn || auth.blockedByChallenge) {
-    console.error('[STOP] Google Flow requires manual sign-in or verification in Chrome window:', auth);
-    process.exit(2);
-  }
-
-  const { nations } = JSON.parse(fs.readFileSync(DATA_PATH, 'utf8'));
-  let targetNations = [...nations].sort((a, b) => a.waveTier - b.waveTier || a.nationNo - b.nationNo);
-  if (opts.countries) {
-    const wanted = new Set(opts.countries.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean));
-    targetNations = targetNations.filter((n) => wanted.has(n.iso2));
-  } else if (opts.wave > 0) {
-    targetNations = targetNations.filter((n) => n.waveTier === opts.wave);
-  }
-
-  let processedCount = 0;
-  const pendingClips = [];
-
-  for (const nation of targetNations) {
-    if (opts.limit > 0 && processedCount >= opts.limit) break;
-
-    if (opts.stage === 'portraits' || opts.stage === 'both') {
-      const f1Out = path.join(PORTRAITS_DIR, `${nation.id}_female_1.jpg`);
-      const f2Out = path.join(PORTRAITS_DIR, `${nation.id}_female_2.jpg`);
-      if (opts.force || !fs.existsSync(f1Out) || !fs.existsSync(f2Out)) {
-        console.log(`\n▶ [${nation.iso2} ${nation.primaryDialCode}] Generating 2 Female Ambassadors (${nation.nameEn})...`);
-        await generateDualGenderPortraitsViaFlowChat(
-          page,
-          inspectAuthState,
-          nation.characters.female_1.costumeEn,
-          f1Out,
-          f2Out
-        );
-        console.log(`  ✓ Normalized ${nation.id}_female_1.jpg & ${nation.id}_female_2.jpg (576x1024)`);
-        processedCount += 2;
-      }
-
-      const m1Out = path.join(PORTRAITS_DIR, `${nation.id}_male_1.jpg`);
-      const m2Out = path.join(PORTRAITS_DIR, `${nation.id}_male_2.jpg`);
-      if (opts.force || !fs.existsSync(m1Out) || !fs.existsSync(m2Out)) {
-        console.log(`\n▶ [${nation.iso2} ${nation.primaryDialCode}] Generating 2 Male Ambassadors (${nation.nameEn})...`);
-        await generateDualGenderPortraitsViaFlowChat(
-          page,
-          inspectAuthState,
-          nation.characters.male_1.costumeEn,
-          m1Out,
-          m2Out
-        );
-        console.log(`  ✓ Normalized ${nation.id}_male_1.jpg & ${nation.id}_male_2.jpg (576x1024)`);
-        processedCount += 2;
-      }
+  const cdp = await FlowPageCdpClient.connectToActiveFlowTab(CDP_PORT);
+  try {
+    const gate = await inspectGate(cdp);
+    if (!gate?.ok) {
+      console.error('[STOP] Google Flow requires manual sign-in or verification in Chrome:', gate);
+      process.exit(2);
     }
 
-    if (opts.stage === 'videos' || opts.stage === 'both') {
-      const manifestCur = rebuildMediaManifest();
-      for (const slotId of ['female_1', 'female_2', 'male_1', 'male_2']) {
-        const key = `${nation.id}_${slotId}`;
-        const pOut = path.join(PORTRAITS_DIR, `${key}.jpg`);
-        const cOut = path.join(CLIPS_STAGING_DIR, `${key}.mp4`);
-        const cShared = path.join(SHARED_CACHE_CLIPS_DIR, `${key}.mp4`);
-        if (!fs.existsSync(pOut)) continue;
-        if (!opts.force && (fs.existsSync(cOut) || manifestCur.clips?.[key])) continue;
+    await ensureCreateImage916Chat(cdp, false);
 
-        console.log(`  🎬 Generating 432x768 Start-Frame Video for ${key}...`);
-        const rawMp4 = path.join(RAW_DIR, `${key}.raw.mp4`);
-        const vidRes = await flowGenerateVideo({
-          prompt: nation.characters[slotId].greetingMotionEn,
-          startFramePath: pOut,
-          aspectRatio: '9:16',
-          model: 'Omni 1.2 Flash',
-          postProcess: 'raw',
-          outputPath: rawMp4,
-          reuseProject: true,
-        });
-        if (vidRes?.ok && fs.existsSync(rawMp4)) {
-          encodeCanonicalClip432x768(rawMp4, cOut, 5.2);
-          fs.copyFileSync(cOut, cShared);
-          pendingClips.push(cOut);
-          try { fs.unlinkSync(rawMp4); } catch {}
+    const { nations } = JSON.parse(fs.readFileSync(DATA_PATH, 'utf8'));
+    let targetNations = [...nations].sort((a, b) => a.waveTier - b.waveTier || a.nationNo - b.nationNo);
+    if (opts.countries) {
+      const wanted = new Set(
+        opts.countries
+          .split(',')
+          .map((s) => s.trim().toUpperCase())
+          .filter(Boolean)
+      );
+      targetNations = targetNations.filter((n) => wanted.has(n.iso2) || wanted.has(n.id.toUpperCase()));
+    } else if (opts.wave > 0) {
+      targetNations = targetNations.filter((n) => n.waveTier === opts.wave);
+    }
+
+    let completedNationsInRun = 0;
+    let promptsSubmittedSinceReset = 0;
+    const existingHashes = collectExistingPortraitHashes();
+
+    for (const nation of targetNations) {
+      if (opts.limitNations > 0 && completedNationsInRun >= opts.limitNations) break;
+
+      const f1Out = path.join(PORTRAITS_DIR, `${nation.id}_female_1.jpg`);
+      const f2Out = path.join(PORTRAITS_DIR, `${nation.id}_female_2.jpg`);
+      const m1Out = path.join(PORTRAITS_DIR, `${nation.id}_male_1.jpg`);
+      const m2Out = path.join(PORTRAITS_DIR, `${nation.id}_male_2.jpg`);
+
+      const needFemale = opts.force || !fs.existsSync(f1Out) || !fs.existsSync(f2Out);
+      const needMale = opts.force || !fs.existsSync(m1Out) || !fs.existsSync(m2Out);
+      if (!needFemale && !needMale) continue;
+
+      if (promptsSubmittedSinceReset >= 10) {
+        console.log('  🔄 Opening fresh Flow chat thread to keep DOM fast...');
+        await ensureCreateImage916Chat(cdp, true);
+        promptsSubmittedSinceReset = 0;
+      }
+
+      const startTs = Date.now();
+      console.log(
+        `\n🌍 [${nation.iso2} ${nation.primaryDialCode}] ${nation.nameEn} (${nation.nameVi}) — Wave ${nation.waveTier}...`
+      );
+
+      let retries = 0;
+      while (retries < 2) {
+        try {
+          if (needFemale) {
+            await generateGenderPairForNation(
+              cdp,
+              nation.characters.female_1.costumeEn,
+              nation.characters.female_2.costumeEn,
+              f1Out,
+              f2Out,
+              opts.force,
+              existingHashes
+            );
+            promptsSubmittedSinceReset += 1;
+            console.log(`  ✅ Female pair normalized (576x1024): ${nation.id}_female_1.jpg & ${nation.id}_female_2.jpg`);
+          }
+
+          if (needMale) {
+            await generateGenderPairForNation(
+              cdp,
+              nation.characters.male_1.costumeEn,
+              nation.characters.male_2.costumeEn,
+              m1Out,
+              m2Out,
+              opts.force,
+              existingHashes
+            );
+            promptsSubmittedSinceReset += 1;
+            console.log(`  ✅ Male pair normalized (576x1024): ${nation.id}_male_1.jpg & ${nation.id}_male_2.jpg`);
+          }
+          break;
+        } catch (err) {
+          const msg = String(err?.message || err);
+          if (msg.includes('CAPTCHA') || msg.includes('SIGNED_OUT')) {
+            console.error(`[STOP] Halted immediately due to auth/challenge gate: ${msg}`);
+            process.exit(2);
+          }
+          retries += 1;
+          console.warn(`  ⚠️ Retry ${retries}/2 for ${nation.iso2} after error: ${msg}`);
+          if (retries >= 2) {
+            console.error(`  ❌ Skipping ${nation.iso2} after 2 failed retries.`);
+            break;
+          }
+          await ensureCreateImage916Chat(cdp, true);
+          promptsSubmittedSinceReset = 0;
+        }
+      }
+
+      if (fs.existsSync(f1Out) && fs.existsSync(f2Out) && fs.existsSync(m1Out) && fs.existsSync(m2Out)) {
+        completedNationsInRun += 1;
+        const elapsedSec = ((Date.now() - startTs) / 1000).toFixed(1);
+        const manifest = rebuildMediaManifest();
+        console.log(
+          `  🎉 Completed ${nation.iso2} in ${elapsedSec}s! Total ready: ${manifest.totals.readyPortraits}/784 portraits (${Math.floor(manifest.totals.readyPortraits / 4)}/196 nations).`
+        );
+
+        if (opts.push && completedNationsInRun % opts.syncEveryNations === 0) {
+          syncToGitHub([]);
         }
       }
     }
 
-    rebuildMediaManifest();
-    if (opts.push && processedCount > 0 && processedCount % opts.syncEvery === 0) {
-      syncToGitHub(pendingClips.splice(0, pendingClips.length));
+    if (opts.push) {
+      syncToGitHub([]);
+    } else {
+      rebuildMediaManifest();
     }
+    console.log(`\n🏁 Rollout batch complete! Newly completed nations in this run: ${completedNationsInRun}`);
+  } finally {
+    cdp.close();
   }
-
-  if (opts.push) {
-    syncToGitHub(pendingClips.splice(0, pendingClips.length));
-  } else {
-    rebuildMediaManifest();
-  }
-  console.log(`\n✅ Completed Flow rollout pass! Newly processed portraits: ${processedCount}`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
