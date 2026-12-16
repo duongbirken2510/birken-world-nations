@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "updatedAt": "2026-12-16T03:12:32.011Z",
+  "updatedAt": "2026-12-16T03:19:11.244Z",
   "canonicalSpec": {
     "portraitWidth": 576,
     "portraitHeight": 1024,
@@ -12,7 +12,7 @@
   "totals": {
     "nations": 196,
     "totalSlots": 784,
-    "readyPortraits": 28,
+    "readyPortraits": 44,
     "readyClips": 4
   },
   "portraits": {
@@ -64,6 +64,22 @@
       "size": 141743,
       "sha16": "3077aeadc978358c"
     },
+    "tw_female_1": {
+      "size": 125570,
+      "sha16": "7fbdb81f7cd42c71"
+    },
+    "tw_female_2": {
+      "size": 130996,
+      "sha16": "f09877896eeb3c5b"
+    },
+    "tw_male_1": {
+      "size": 122891,
+      "sha16": "7763895cc2f8b879"
+    },
+    "tw_male_2": {
+      "size": 135809,
+      "sha16": "3d97bcb214197c44"
+    },
     "th_female_1": {
       "size": 143542,
       "sha16": "634be70b53d31eaa"
@@ -79,6 +95,54 @@
     "th_male_2": {
       "size": 130553,
       "sha16": "2fefe2418714358b"
+    },
+    "sg_female_1": {
+      "size": 156668,
+      "sha16": "d9cf43cb999fe18a"
+    },
+    "sg_female_2": {
+      "size": 153102,
+      "sha16": "d8c0bf955a5cf808"
+    },
+    "sg_male_1": {
+      "size": 159940,
+      "sha16": "c2426486c82d6a9e"
+    },
+    "sg_male_2": {
+      "size": 130396,
+      "sha16": "62baca15adf21054"
+    },
+    "id_female_1": {
+      "size": 157216,
+      "sha16": "b637e86508411856"
+    },
+    "id_female_2": {
+      "size": 166099,
+      "sha16": "56215bdca5487b03"
+    },
+    "id_male_1": {
+      "size": 168089,
+      "sha16": "57abaf8f5fbe771c"
+    },
+    "id_male_2": {
+      "size": 147176,
+      "sha16": "849cb91ca3ee9f10"
+    },
+    "ph_female_1": {
+      "size": 128631,
+      "sha16": "c8883b096265cc0a"
+    },
+    "ph_female_2": {
+      "size": 138340,
+      "sha16": "f8a078e48916160c"
+    },
+    "ph_male_1": {
+      "size": 110603,
+      "sha16": "1abe6620f81cf76b"
+    },
+    "ph_male_2": {
+      "size": 112462,
+      "sha16": "3b17d7bc6be9e2cb"
     },
     "gb_female_1": {
       "size": 143950,
