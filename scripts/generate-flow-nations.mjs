@@ -245,7 +245,7 @@ async function main() {
     .map((s) => s.trim())
     .filter(Boolean);
 
-  let targetNations = nations;
+  let targetNations = [...nations].sort((a, b) => a.waveTier - b.waveTier || a.nationNo - b.nationNo);
   if (opts.countries) {
     const wanted = new Set(
       opts.countries

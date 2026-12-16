@@ -100,11 +100,13 @@ def seamless_crop_with_bokeh_pad(
     rep = cv2.copyMakeBorder(
         scaled,
         pad_top,
-        pad_bot,
+        0,
         pad_left,
         pad_right,
         cv2.BORDER_REPLICATE,
     )
+    if pad_bot > 0:
+        rep = cv2.copyMakeBorder(rep, 0, pad_bot, 0, 0, cv2.BORDER_REFLECT_101)
     blurred = cv2.GaussianBlur(rep, (0, 0), sigmaX=24, sigmaY=24)
 
     mask = np.zeros((sh + pad_top + pad_bot, sw + pad_left + pad_right), dtype=np.float32)
@@ -271,6 +273,16 @@ def normalize_portrait(
     target_face_px = TARGET_H * TARGET_FACE_H_RATIO
     scale = max(0.45, min(3.2, target_face_px / effective_face_h))
 
+    target_eye_y_px = int(round(TARGET_H * TARGET_EYE_Y_RATIO))
+    target_cx_px = int(round(TARGET_W * TARGET_CENTER_X_RATIO))
+
+    # Avoid bottom edge padding whenever <= 9% micro-zoom reaches the bottom frame cleanly
+    needed_below_eye = float(TARGET_H - target_eye_y_px)
+    avail_below_eye = max(1.0, float(h) - eye_mid_y)
+    min_scale_no_bot_pad = needed_below_eye / avail_below_eye
+    if min_scale_no_bot_pad > scale and min_scale_no_bot_pad <= scale * 1.09:
+        scale = min_scale_no_bot_pad
+
     nw = max(16, int(round(w * scale)))
     nh = max(16, int(round(h * scale)))
     interp = cv2.INTER_LANCZOS4 if scale >= 1.0 else cv2.INTER_AREA
@@ -278,9 +290,6 @@ def normalize_portrait(
 
     scaled_eye_y = eye_mid_y * scale
     scaled_cx = face_center_x * scale
-
-    target_eye_y_px = int(round(TARGET_H * TARGET_EYE_Y_RATIO))
-    target_cx_px = int(round(TARGET_W * TARGET_CENTER_X_RATIO))
 
     x0 = int(round(scaled_cx - target_cx_px))
     y0 = int(round(scaled_eye_y - target_eye_y_px))

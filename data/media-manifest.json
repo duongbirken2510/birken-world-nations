@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "updatedAt": "2026-12-16T01:40:29.634Z",
+  "updatedAt": "2026-12-16T01:41:45.185Z",
   "canonicalSpec": {
     "portraitWidth": 576,
     "portraitHeight": 1024,
@@ -29,8 +29,8 @@
       "sha16": "b88ad05ccc8ad1df"
     },
     "vn_male_2": {
-      "size": 125350,
-      "sha16": "144d363319d58cbf"
+      "size": 130164,
+      "sha16": "b22a26cfd4999610"
     }
   },
   "clips": {
@@ -47,8 +47,8 @@
       "sha16": "a65f5e4a9b429dd6"
     },
     "vn_male_2": {
-      "size": 1387346,
-      "sha16": "8422b95f3f1bcee3"
+      "size": 1487634,
+      "sha16": "70ed998ccd5c69b1"
     }
   }
 }
