@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "updatedAt": "2026-12-16T22:59:48.647Z",
+  "updatedAt": "2026-12-16T23:14:10.132Z",
   "canonicalSpec": {
     "portraitWidth": 576,
     "portraitHeight": 1024,
@@ -12,7 +12,7 @@
   "totals": {
     "nations": 196,
     "totalSlots": 784,
-    "readyPortraits": 460,
+    "readyPortraits": 462,
     "readyClips": 4
   },
   "portraits": {
@@ -1855,6 +1855,14 @@
     "sr_male_2": {
       "size": 93986,
       "sha16": "af6880b54fcd7548"
+    },
+    "cr_female_1": {
+      "size": 133029,
+      "sha16": "5e0420098172e58e"
+    },
+    "cr_female_2": {
+      "size": 116541,
+      "sha16": "7b257ea76804b9d6"
     }
   },
   "clips": {
