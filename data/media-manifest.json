@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "updatedAt": "2026-12-16T15:49:00.515Z",
+  "updatedAt": "2026-12-16T15:55:01.708Z",
   "canonicalSpec": {
     "portraitWidth": 576,
     "portraitHeight": 1024,
@@ -12,7 +12,7 @@
   "totals": {
     "nations": 196,
     "totalSlots": 784,
-    "readyPortraits": 264,
+    "readyPortraits": 280,
     "readyClips": 4
   },
   "portraits": {
@@ -991,6 +991,70 @@
     "il_male_2": {
       "size": 143879,
       "sha16": "86169e68a7c49c86"
+    },
+    "ps_female_1": {
+      "size": 162048,
+      "sha16": "6d39431c9728c903"
+    },
+    "ps_female_2": {
+      "size": 156831,
+      "sha16": "4d22208b147dafac"
+    },
+    "ps_male_1": {
+      "size": 146363,
+      "sha16": "ef0664ec931b6405"
+    },
+    "ps_male_2": {
+      "size": 130043,
+      "sha16": "5d1887934652cdb1"
+    },
+    "jo_female_1": {
+      "size": 169926,
+      "sha16": "ecea918e769e0b4f"
+    },
+    "jo_female_2": {
+      "size": 168988,
+      "sha16": "e22087c6e07d84ca"
+    },
+    "jo_male_1": {
+      "size": 137763,
+      "sha16": "d66c4c40c74b38d1"
+    },
+    "jo_male_2": {
+      "size": 128950,
+      "sha16": "3dc4315250bdd23a"
+    },
+    "lb_female_1": {
+      "size": 158393,
+      "sha16": "6ce1f47e590717f5"
+    },
+    "lb_female_2": {
+      "size": 158257,
+      "sha16": "8cd8a93eaeda060a"
+    },
+    "lb_male_1": {
+      "size": 128541,
+      "sha16": "856cc78f042089d8"
+    },
+    "lb_male_2": {
+      "size": 156576,
+      "sha16": "1ce529609d287b49"
+    },
+    "sy_female_1": {
+      "size": 143448,
+      "sha16": "83687eff7de983e6"
+    },
+    "sy_female_2": {
+      "size": 162714,
+      "sha16": "0fc5674383e94476"
+    },
+    "sy_male_1": {
+      "size": 123717,
+      "sha16": "5e1b2dc337945d4c"
+    },
+    "sy_male_2": {
+      "size": 146043,
+      "sha16": "1f166abc8a7caf4a"
     },
     "qa_female_1": {
       "size": 147660,
