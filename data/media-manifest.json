@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "updatedAt": "2026-12-16T15:10:56.896Z",
+  "updatedAt": "2026-12-16T15:19:30.526Z",
   "canonicalSpec": {
     "portraitWidth": 576,
     "portraitHeight": 1024,
@@ -12,7 +12,7 @@
   "totals": {
     "nations": 196,
     "totalSlots": 784,
-    "readyPortraits": 184,
+    "readyPortraits": 200,
     "readyClips": 4
   },
   "portraits": {
@@ -560,6 +560,22 @@
       "size": 118118,
       "sha16": "bf87f46812ab4f88"
     },
+    "cu_female_1": {
+      "size": 154654,
+      "sha16": "4526b65aeac4fa30"
+    },
+    "cu_female_2": {
+      "size": 138279,
+      "sha16": "86dc3007fa18bc2a"
+    },
+    "cu_male_1": {
+      "size": 101203,
+      "sha16": "299fed1f7cd63589"
+    },
+    "cu_male_2": {
+      "size": 99906,
+      "sha16": "3225acb38784214f"
+    },
     "au_female_1": {
       "size": 184096,
       "sha16": "3aedcd23d9abb341"
@@ -671,6 +687,54 @@
     "mm_male_2": {
       "size": 149469,
       "sha16": "a76bdde0bd3ad839"
+    },
+    "bn_female_1": {
+      "size": 142941,
+      "sha16": "af2d949231ec7c1f"
+    },
+    "bn_female_2": {
+      "size": 141923,
+      "sha16": "48382fe6e608bc9e"
+    },
+    "bn_male_1": {
+      "size": 139674,
+      "sha16": "89c47d6858ddd0d8"
+    },
+    "bn_male_2": {
+      "size": 165302,
+      "sha16": "cd3b4b6abbf4346f"
+    },
+    "tl_female_1": {
+      "size": 144513,
+      "sha16": "ff9b3a34d064180b"
+    },
+    "tl_female_2": {
+      "size": 162812,
+      "sha16": "1e9b192126cd700c"
+    },
+    "tl_male_1": {
+      "size": 128400,
+      "sha16": "2294fa4ed0ecdde6"
+    },
+    "tl_male_2": {
+      "size": 134262,
+      "sha16": "a8f008f6c43e7227"
+    },
+    "kp_female_1": {
+      "size": 116643,
+      "sha16": "bd438c064d6ccbc0"
+    },
+    "kp_female_2": {
+      "size": 116563,
+      "sha16": "54bb7f576711d036"
+    },
+    "kp_male_1": {
+      "size": 124921,
+      "sha16": "3688306024a533ba"
+    },
+    "kp_male_2": {
+      "size": 118546,
+      "sha16": "df871025e37a3a55"
     },
     "qa_female_1": {
       "size": 147660,
