@@ -272,7 +272,9 @@ def normalize_portrait(
 
     target_face_px = TARGET_H * TARGET_FACE_H_RATIO
     min_cover_scale = max(TARGET_W / float(w), TARGET_H / float(h))
-    scale = max(min_cover_scale, min(3.2, target_face_px / effective_face_h))
+    desired_scale = target_face_px / effective_face_h
+    clamped_by_min_cover = desired_scale < (min_cover_scale * 0.965)
+    scale = max(min_cover_scale, min(3.2, desired_scale))
 
     target_eye_y_px = int(round(TARGET_H * TARGET_EYE_Y_RATIO))
     target_cx_px = int(round(TARGET_W * TARGET_CENTER_X_RATIO))
@@ -334,7 +336,9 @@ def normalize_portrait(
         "width": TARGET_W,
         "height": TARGET_H,
         "confidence": round(conf, 4),
+        "desiredScale": round(desired_scale, 4),
         "scaleApplied": round(scale, 4),
+        "clampedByMinCover": bool(clamped_by_min_cover),
         "rawFaceHeightRatio": round(effective_face_h / h, 4),
         "normalizedFaceHeightRatio": round(v_eff / TARGET_H, 4),
         "normalizedEyeLineYRatio": round(v_ey / TARGET_H, 4),
@@ -351,6 +355,7 @@ def main():
     parser.add_argument("--pingpong", action="store_true", help="Apply forward+reverse ping-pong loop on video")
     parser.add_argument("--trim", type=float, default=0.0, help="Optional trim seconds before ping-pong")
     parser.add_argument("--quality", type=int, default=92, help="JPEG/WebP quality (default 92)")
+    parser.add_argument("--strict", action="store_true", help="Reject close-up shots clamped by min_cover_scale (>3.5% scale deviation)")
     args = parser.parse_args()
 
     in_vid = Path(args.in_video) if args.in_video else None
@@ -364,6 +369,13 @@ def main():
         pingpong_video=args.pingpong,
         trim_sec=args.trim,
     )
+    if args.strict and res.get("ok") and res.get("clampedByMinCover"):
+        try:
+            Path(args.out_path).unlink(missing_ok=True)
+        except Exception:
+            pass
+        res["ok"] = False
+        res["error"] = f"TOO_CLOSE_RAW_SHOT (desiredScale={res.get('desiredScale')} < minCover)"
     print(json.dumps(res))
     sys.exit(0 if res.get("ok") else 1)
 

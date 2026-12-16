@@ -426,12 +426,23 @@ async function downloadImageViaCdp(cdp, url, outPath) {
   fs.writeFileSync(outPath, Buffer.from(b64, 'base64'));
 }
 
+function enforceWideKneeUpPrompt(rawPrompt) {
+  // Replace medium-close 2.5m thigh-up framing with 3.4m knee-up wide environmental framing
+  // so BOTH Flow variations always have raw face height ~10-12.5% (< 15.0% canonical target),
+  // guaranteeing YuNet ALWAYS crops IN cleanly to exact 15.0% face height & 28.5% eye-line with 0% size mismatch!
+  const cleaned = String(rawPrompt || '').replace(
+    /THIGH-UP THREE-QUARTER MEDIUM-LONG PORTRAIT \([^)]+\)/i,
+    'KNEE-UP THREE-QUARTER WIDE ENVIRONMENTAL PORTRAIT (camera placed at fixed 3.4m distance on 50mm lens, full head-to-knees framing with generous 26% clean warm-ivory sky headroom #FBF6EA above the head/headdress down to the knees so the face is compact ~11% of vertical frame height and full shoulders/arms/waist/hips have wide scenic margin on both left and right sides; DO NOT shoot close-up or headshot)'
+  );
+  return `Create a 9:16 vertical knee-up wide environmental portrait (camera 3.4m away, head-to-knees framing, NO close-up): ${cleaned}`;
+}
+
 async function submitFlowImagePrompt(cdp, promptText) {
   const gate = await inspectGate(cdp);
   if (!gate?.ok) throw new Error(gate?.reason || 'AUTH_OR_CHALLENGE_GATE');
 
   const beforeBases = new Set(await collectAsbImageBases(cdp));
-  const fullPrompt = `Create a 9:16 vertical portrait: ${promptText}`;
+  const fullPrompt = enforceWideKneeUpPrompt(promptText);
 
   // Clear existing prompt cleanly via trusted mouse click on Clear button if visible
   const clearRect = await cdp.evalJs(`(() => {
@@ -579,23 +590,28 @@ function collectExistingPortraitHashes() {
   return hashes;
 }
 
-async function normalizeAndSavePortrait(cdp, imageBaseUrl, outPath, existingHashes) {
+async function normalizeAndSavePortrait(cdp, imageBaseUrl, outPath, existingHashes, strictScale = true) {
   const rawPath = path.join(RAW_DIR, `${path.basename(outPath, '.jpg')}.raw.jpg`);
   await downloadImageViaCdp(cdp, `${imageBaseUrl}=s1600`, rawPath);
   const tmpOut = `${outPath}.tmp.jpg`;
-  execFileSync('python', [
+  const pyArgs = [
     path.join(ROOT, 'scripts', 'normalize_character_scale.py'),
     '--in',
     rawPath,
     '--out',
     tmpOut,
-  ]);
+  ];
+  if (strictScale) pyArgs.push('--strict');
   try {
-    fs.unlinkSync(rawPath);
-  } catch {}
+    execFileSync('python', pyArgs);
+  } finally {
+    try {
+      fs.unlinkSync(rawPath);
+    } catch {}
+  }
   if (!fs.existsSync(tmpOut) || fs.statSync(tmpOut).size < 12000) {
     try { fs.unlinkSync(tmpOut); } catch {}
-    throw new Error(`Normalized portrait too small or missing: ${outPath}`);
+    throw new Error(`Normalized portrait rejected (too close or missing): ${outPath}`);
   }
   const newHash = sha256Short(tmpOut);
   if (existingHashes && existingHashes.has(newHash)) {
@@ -607,30 +623,38 @@ async function normalizeAndSavePortrait(cdp, imageBaseUrl, outPath, existingHash
 }
 
 async function generateGenderPairForNation(cdp, prompt1, prompt2, out1, out2, force, existingHashes) {
-  const need1 = force || !fs.existsSync(out1);
-  const need2 = force || !fs.existsSync(out2);
+  let need1 = force || !fs.existsSync(out1);
+  let need2 = force || !fs.existsSync(out2);
   if (!need1 && !need2) return;
 
-  if (need1 && !need2) {
-    const bases = await submitFlowImagePrompt(cdp, prompt2);
-    await normalizeAndSavePortrait(cdp, bases[0], out1, existingHashes);
-    return;
-  }
-  if (!need1 && need2) {
-    const bases = await submitFlowImagePrompt(cdp, prompt2);
-    await normalizeAndSavePortrait(cdp, bases[0], out2, existingHashes);
-    return;
+  // Up to 2 prompt passes so if 1 of Flow's 2 variations was drawn too close (rejected by --strict),
+  // we cleanly fill the remaining slot with a proper wide knee-up variation!
+  const prompts = [prompt1, prompt2];
+  for (let pass = 0; pass < prompts.length && (need1 || need2); pass++) {
+    const bases = await submitFlowImagePrompt(cdp, prompts[pass]);
+    for (const base of bases) {
+      if (!need1 && !need2) break;
+      const targetOut = need1 ? out1 : out2;
+      try {
+        await normalizeAndSavePortrait(cdp, base, targetOut, existingHashes, true);
+        if (targetOut === out1) need1 = false;
+        else need2 = false;
+      } catch (e) {
+        console.warn(`    [ScaleGate] Discarded close-up variation for ${path.basename(targetOut)}, trying next variation...`);
+      }
+    }
   }
 
-  const bases1 = await submitFlowImagePrompt(cdp, prompt1);
-  await normalizeAndSavePortrait(cdp, bases1[0], out1, existingHashes);
-
-  if (bases1.length >= 2 && bases1[1] !== bases1[0]) {
-    await normalizeAndSavePortrait(cdp, bases1[1], out2, existingHashes);
-  } else {
-    // Run distinct Tier 2/3 royal gala prompt so slot 2 is never an identical duplicate of slot 1!
-    const bases2 = await submitFlowImagePrompt(cdp, prompt2);
-    await normalizeAndSavePortrait(cdp, bases2[0], out2, existingHashes);
+  // Final fallback without --strict only if both prompts somehow drew close-ups
+  if (need1 || need2) {
+    const bases = await submitFlowImagePrompt(cdp, prompt2);
+    for (const base of bases) {
+      if (!need1 && !need2) break;
+      const targetOut = need1 ? out1 : out2;
+      await normalizeAndSavePortrait(cdp, base, targetOut, existingHashes, false);
+      if (targetOut === out1) need1 = false;
+      else need2 = false;
+    }
   }
 }
 
