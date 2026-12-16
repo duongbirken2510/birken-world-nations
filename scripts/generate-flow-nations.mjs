@@ -15,20 +15,33 @@ const CLIPS_STAGING_DIR = path.join(ROOT, 'tmp', 'release-clips');
 
 const SHARED_CACHE_CLIPS_DIR =
   process.platform === 'win32'
-    ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'BirkenShared', 'world-nations-media', 'clips')
-    : path.join(os.homedir(), 'Library', 'Application Support', 'BirkenShared', 'world-nations-media', 'clips');
+    ? path.join(
+        process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
+        'BirkenShared',
+        'world-nations-media',
+        'clips'
+      )
+    : path.join(
+        os.homedir(),
+        'Library',
+        'Application Support',
+        'BirkenShared',
+        'world-nations-media',
+        'clips'
+      );
 
 fs.mkdirSync(PORTRAITS_DIR, { recursive: true });
 fs.mkdirSync(RAW_DIR, { recursive: true });
 fs.mkdirSync(CLIPS_STAGING_DIR, { recursive: true });
 fs.mkdirSync(SHARED_CACHE_CLIPS_DIR, { recursive: true });
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 function parseArgs(argv) {
   const opts = {
     countries: '',
     wave: 0,
     all: false,
-    slots: 'female_1,female_2,male_1,male_2',
     stage: 'both', // 'portraits' | 'videos' | 'both'
     limit: 0,
     push: false,
@@ -41,7 +54,6 @@ function parseArgs(argv) {
     else if (arg === '--force') opts.force = true;
     else if (arg.startsWith('--countries=')) opts.countries = arg.slice('--countries='.length);
     else if (arg.startsWith('--wave=')) opts.wave = Number(arg.slice('--wave='.length)) || 0;
-    else if (arg.startsWith('--slots=')) opts.slots = arg.slice('--slots='.length);
     else if (arg.startsWith('--stage=')) opts.stage = arg.slice('--stage='.length);
     else if (arg.startsWith('--limit=')) opts.limit = Number(arg.slice('--limit='.length)) || 0;
     else if (arg.startsWith('--sync-every=')) opts.syncEvery = Number(arg.slice('--sync-every='.length)) || 4;
@@ -117,9 +129,6 @@ export function rebuildMediaManifest() {
 }
 
 function encodeCanonicalClip432x768(rawMp4Path, outMp4Path, trimSeconds = 5.2) {
-  // Exact 432x768 9:16 H.264 yuv420p +faststart silent ping-pong loop
-  // Because rawMp4Path was generated from our normalized 576x1024 portrait on a locked tripod,
-  // direct lanczos resize to 432x768 preserves the exact canonical character scale 1:1!
   const filterComplex =
     `[0:v]trim=0:${trimSeconds.toFixed(2)},setpts=PTS-STARTPTS,` +
     `scale=432:768:force_original_aspect_ratio=increase:flags=lanczos,crop=432:768,fps=24,setsar=1,` +
@@ -163,7 +172,6 @@ function syncToGitHub(pendingClipsToUpload) {
     `[Sync] Manifest: ${manifest.totals.readyPortraits}/${manifest.totals.totalSlots} portraits, ${manifest.totals.readyClips}/${manifest.totals.totalSlots} clips.`
   );
 
-  // 1. Upload new MP4 clips to GitHub Release 'media-v1'
   const validClips = pendingClipsToUpload.filter((p) => fs.existsSync(p) && fs.statSync(p).size > 20000);
   if (validClips.length > 0) {
     const checkRel = spawnSync('gh', ['release', 'view', 'media-v1'], { cwd: ROOT, encoding: 'utf8' });
@@ -177,22 +185,18 @@ function syncToGitHub(pendingClipsToUpload) {
           '--title',
           'World Nations Canonical 4-Slot Ambassador Motion Videos (432x768)',
           '--notes',
-          'Canonical scale-locked 432x768 9:16 silent ping-pong H.264 MP4 clips for all World Nations (2 Female + 2 Male per country).',
+          'Canonical scale-locked 432x768 9:16 silent ping-pong H.264 MP4 clips for World Nations (2 Female + 2 Male per country).',
         ],
         { cwd: ROOT, stdio: 'inherit' }
       );
     }
     console.log(`[Sync] Uploading ${validClips.length} clip(s) to GitHub Release media-v1...`);
-    const up = spawnSync('gh', ['release', 'upload', 'media-v1', ...validClips, '--clobber'], {
+    spawnSync('gh', ['release', 'upload', 'media-v1', ...validClips, '--clobber'], {
       cwd: ROOT,
-      encoding: 'utf8',
+      stdio: 'inherit',
     });
-    if (up.status !== 0) {
-      console.warn(`[Sync] gh release upload warning: ${up.stderr}`);
-    }
   }
 
-  // 2. Commit & push new portraits + manifest to main
   spawnSync('git', ['add', 'assets/portraits', 'data/media-manifest.json'], { cwd: ROOT });
   const diff = spawnSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' });
   if (diff.stdout && diff.stdout.trim().length > 0) {
@@ -209,6 +213,104 @@ function syncToGitHub(pendingClipsToUpload) {
   }
 }
 
+async function ensureActiveFlowChatEditor(page) {
+  const url = page.url();
+  if (!url.includes('/project/')) {
+    await page.goto('https://flow.google.com/', { waitUntil: 'domcontentloaded', timeout: 45000 });
+    await sleep(1800);
+    const createImgBtn = page.locator('button:has-text("Create Image")').first();
+    if (await createImgBtn.isVisible().catch(() => false)) {
+      await createImgBtn.click();
+      await sleep(1200);
+      const ratioBtn = page.locator('button:has-text("aspect_ratio"), button:has-text("Tỷ lệ khung hình")').first();
+      if (await ratioBtn.isVisible().catch(() => false)) {
+        await ratioBtn.click();
+        await sleep(600);
+        const r916 = page.locator('button:has-text("9:16")').first();
+        if (await r916.isVisible().catch(() => false)) {
+          await r916.click();
+          await sleep(500);
+        }
+      }
+    }
+  }
+}
+
+async function collectAsbImageBases(page) {
+  return page.evaluate(() => {
+    const out = [];
+    for (const img of document.querySelectorAll('img')) {
+      const s = img.currentSrc || img.src || '';
+      if (s.includes('/asb/')) {
+        const base = s.replace(/=s\d+.*$/, '');
+        if (!out.includes(base)) out.push(base);
+      }
+    }
+    return out;
+  });
+}
+
+async function downloadInPageBuffer(page, url, outPath) {
+  const b64 = await page.evaluate(async (u) => {
+    const r = await fetch(u, { credentials: 'include' });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const ab = await r.arrayBuffer();
+    const bytes = new Uint8Array(ab);
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(binary);
+  }, url);
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, Buffer.from(b64, 'base64'));
+}
+
+async function generateDualGenderPortraitsViaFlowChat(page, inspectAuthState, promptText, outSlot1, outSlot2) {
+  const auth = await inspectAuthState(page);
+  if (auth.blockedByChallenge || !auth.signedIn) {
+    throw new Error('AUTH_OR_CHALLENGE_GATE');
+  }
+  await ensureActiveFlowChatEditor(page);
+  const beforeBases = new Set(await collectAsbImageBases(page));
+
+  const box = page.locator('div[role="textbox"]').last();
+  await box.click();
+  await box.fill(`Create a 9:16 vertical portrait: ${promptText}`);
+  await sleep(350);
+  await page.locator('button[type="submit"]').last().click();
+
+  const deadline = Date.now() + 180_000;
+  let newBases = [];
+  while (Date.now() < deadline) {
+    await sleep(3000);
+    const gate = await inspectAuthState(page);
+    if (gate.blockedByChallenge) throw new Error('CAPTCHA_CHALLENGE_DETECTED');
+    const cur = await collectAsbImageBases(page);
+    newBases = cur.filter((b) => !beforeBases.has(b));
+    if (newBases.length >= 2) break;
+    const stopVisible = await page.locator('button:has-text("Dừng"), button:has-text("Stop")').isVisible().catch(() => false);
+    if (!stopVisible && newBases.length >= 1) break;
+  }
+
+  if (newBases.length === 0) {
+    throw new Error('NO_NEW_IMAGES_RETURNED');
+  }
+
+  const raw1 = path.join(RAW_DIR, `${path.basename(outSlot1, '.jpg')}.raw.jpg`);
+  await downloadInPageBuffer(page, `${newBases[0]}=s1600`, raw1);
+  execFileSync('python', [path.join(ROOT, 'scripts', 'normalize_character_scale.py'), '--in', raw1, '--out', outSlot1]);
+  try { fs.unlinkSync(raw1); } catch {}
+
+  if (outSlot2) {
+    const secondBase = newBases[1] || newBases[0];
+    const raw2 = path.join(RAW_DIR, `${path.basename(outSlot2, '.jpg')}.raw.jpg`);
+    await downloadInPageBuffer(page, `${secondBase}=s1600`, raw2);
+    execFileSync('python', [path.join(ROOT, 'scripts', 'normalize_character_scale.py'), '--in', raw2, '--out', outSlot2]);
+    try { fs.unlinkSync(raw2); } catch {}
+  }
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (process.argv.includes('--manifest-only')) {
@@ -217,161 +319,102 @@ async function main() {
     return;
   }
 
-  const flowModulePath = path.join(
-    os.homedir(),
-    '.gemini',
-    'config',
-    'plugins',
-    'agy-google-flow',
-    'src',
-    'flow-automation.mjs'
+  const pluginDir = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'agy-google-flow', 'src');
+  const { ensureFlowPage, inspectAuthState } = await import(
+    pathToFileURL(path.join(pluginDir, 'chrome-session.mjs')).href
   );
-  if (!fs.existsSync(flowModulePath)) {
-    throw new Error(`agy-google-flow plugin not found at ${flowModulePath}`);
-  }
-  const { flowAuthStatus, flowGenerateImage, flowGenerateVideo } = await import(
-    pathToFileURL(flowModulePath).href
+  const { flowGenerateVideo } = await import(
+    pathToFileURL(path.join(pluginDir, 'flow-automation.mjs')).href
   );
 
-  const auth = await flowAuthStatus();
-  if (!auth.ok || !auth.signedIn || auth.blockedByChallenge) {
-    console.error('[STOP] Google Flow session is not signed in or has a verification gate:', auth);
+  const { page } = await ensureFlowPage({ navigateToFlow: true, bringToFront: false });
+  const auth = await inspectAuthState(page);
+  if (!auth.signedIn || auth.blockedByChallenge) {
+    console.error('[STOP] Google Flow requires manual sign-in or verification in Chrome window:', auth);
     process.exit(2);
   }
 
   const { nations } = JSON.parse(fs.readFileSync(DATA_PATH, 'utf8'));
-  const slotList = opts.slots
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-
   let targetNations = [...nations].sort((a, b) => a.waveTier - b.waveTier || a.nationNo - b.nationNo);
   if (opts.countries) {
-    const wanted = new Set(
-      opts.countries
-        .split(',')
-        .map((s) => s.trim().toUpperCase())
-        .filter(Boolean)
-    );
-    targetNations = nations.filter((n) => wanted.has(n.iso2));
+    const wanted = new Set(opts.countries.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean));
+    targetNations = targetNations.filter((n) => wanted.has(n.iso2));
   } else if (opts.wave > 0) {
-    targetNations = nations.filter((n) => n.waveTier === opts.wave);
-  } else if (!opts.all) {
-    targetNations = nations.filter((n) => n.waveTier === 1);
+    targetNations = targetNations.filter((n) => n.waveTier === opts.wave);
   }
 
-  const manifestBefore = rebuildMediaManifest();
-  let processedSlots = 0;
+  let processedCount = 0;
   const pendingClips = [];
 
-  console.log(
-    `=== Starting Canonical Flow Batch: ${targetNations.length} Nation(s) | Slots: ${slotList.join(',')} | Stage: ${opts.stage} ===`
-  );
-
   for (const nation of targetNations) {
-    for (const slotId of slotList) {
-      if (opts.limit > 0 && processedSlots >= opts.limit) break;
+    if (opts.limit > 0 && processedCount >= opts.limit) break;
 
-      const slotDef = nation.characters[slotId];
-      if (!slotDef) continue;
-
-      const key = `${nation.id}_${slotId}`;
-      const portraitOut = path.join(PORTRAITS_DIR, `${key}.jpg`);
-      const clipOut = path.join(CLIPS_STAGING_DIR, `${key}.mp4`);
-      const sharedClipOut = path.join(SHARED_CACHE_CLIPS_DIR, `${key}.mp4`);
-
-      const hasPortrait = !opts.force && fs.existsSync(portraitOut) && fs.statSync(portraitOut).size > 8000;
-      const hasClip =
-        !opts.force &&
-        ((fs.existsSync(clipOut) && fs.statSync(clipOut).size > 20000) ||
-          Boolean(manifestBefore.clips?.[key]));
-
-      const needPortrait = (opts.stage === 'portraits' || opts.stage === 'both') && !hasPortrait;
-      const needClip = (opts.stage === 'videos' || opts.stage === 'both') && !hasClip;
-
-      if (!needPortrait && !needClip) continue;
-
-      console.log(`\n▶ [${nation.iso2} ${nation.primaryDialCode}] ${nation.nameEn} — ${slotId} (${slotDef.titleEn})`);
-
-      if (needPortrait) {
-        const rawImg = path.join(RAW_DIR, `${key}.raw.jpg`);
-        const imgRes = await flowGenerateImage({
-          prompt: slotDef.costumeEn,
-          aspectRatio: '9:16',
-          model: 'Nano Banana Pro',
-          outputPath: rawImg,
-          reuseProject: true,
-          timeoutMs: 210000,
-        });
-
-        if (!imgRes?.ok) {
-          console.error(`[ERROR] Portrait failed for ${key}:`, imgRes);
-          if (String(imgRes?.error || '').includes('CAPTCHA') || imgRes?.blockedByChallenge) {
-            console.error('[HALT] Anti-bot challenge detected. Stopping immediately for manual user verification.');
-            if (opts.push) syncToGitHub(pendingClips);
-            process.exit(3);
-          }
-          continue;
-        }
-
-        // Run YuNet Biometric Canonical Scale Normalizer -> exact 576x1024, 15.0% face height, 28.5% eye-line
-        const pyOut = execFileSync(
-          'python',
-          [path.join(ROOT, 'scripts', 'normalize_character_scale.py'), '--in', rawImg, '--out', portraitOut],
-          { encoding: 'utf8' }
+    if (opts.stage === 'portraits' || opts.stage === 'both') {
+      const f1Out = path.join(PORTRAITS_DIR, `${nation.id}_female_1.jpg`);
+      const f2Out = path.join(PORTRAITS_DIR, `${nation.id}_female_2.jpg`);
+      if (opts.force || !fs.existsSync(f1Out) || !fs.existsSync(f2Out)) {
+        console.log(`\n▶ [${nation.iso2} ${nation.primaryDialCode}] Generating 2 Female Ambassadors (${nation.nameEn})...`);
+        await generateDualGenderPortraitsViaFlowChat(
+          page,
+          inspectAuthState,
+          nation.characters.female_1.costumeEn,
+          f1Out,
+          f2Out
         );
-        console.log(`  ✓ Normalized Portrait (576x1024): ${pyOut.trim()}`);
-        try {
-          fs.unlinkSync(rawImg);
-        } catch {}
+        console.log(`  ✓ Normalized ${nation.id}_female_1.jpg & ${nation.id}_female_2.jpg (576x1024)`);
+        processedCount += 2;
       }
 
-      if (needClip) {
-        if (!fs.existsSync(portraitOut)) {
-          console.warn(`  ⚠ Skipping video for ${key} because normalized portrait is not generated yet.`);
-          continue;
-        }
+      const m1Out = path.join(PORTRAITS_DIR, `${nation.id}_male_1.jpg`);
+      const m2Out = path.join(PORTRAITS_DIR, `${nation.id}_male_2.jpg`);
+      if (opts.force || !fs.existsSync(m1Out) || !fs.existsSync(m2Out)) {
+        console.log(`\n▶ [${nation.iso2} ${nation.primaryDialCode}] Generating 2 Male Ambassadors (${nation.nameEn})...`);
+        await generateDualGenderPortraitsViaFlowChat(
+          page,
+          inspectAuthState,
+          nation.characters.male_1.costumeEn,
+          m1Out,
+          m2Out
+        );
+        console.log(`  ✓ Normalized ${nation.id}_male_1.jpg & ${nation.id}_male_2.jpg (576x1024)`);
+        processedCount += 2;
+      }
+    }
+
+    if (opts.stage === 'videos' || opts.stage === 'both') {
+      const manifestCur = rebuildMediaManifest();
+      for (const slotId of ['female_1', 'female_2', 'male_1', 'male_2']) {
+        const key = `${nation.id}_${slotId}`;
+        const pOut = path.join(PORTRAITS_DIR, `${key}.jpg`);
+        const cOut = path.join(CLIPS_STAGING_DIR, `${key}.mp4`);
+        const cShared = path.join(SHARED_CACHE_CLIPS_DIR, `${key}.mp4`);
+        if (!fs.existsSync(pOut)) continue;
+        if (!opts.force && (fs.existsSync(cOut) || manifestCur.clips?.[key])) continue;
+
+        console.log(`  🎬 Generating 432x768 Start-Frame Video for ${key}...`);
         const rawMp4 = path.join(RAW_DIR, `${key}.raw.mp4`);
         const vidRes = await flowGenerateVideo({
-          prompt: slotDef.greetingMotionEn,
-          startFramePath: portraitOut,
+          prompt: nation.characters[slotId].greetingMotionEn,
+          startFramePath: pOut,
           aspectRatio: '9:16',
           model: 'Omni 1.2 Flash',
           postProcess: 'raw',
           outputPath: rawMp4,
           reuseProject: true,
-          timeoutMs: 300000,
         });
-
-        if (!vidRes?.ok) {
-          console.error(`[ERROR] Video failed for ${key}:`, vidRes);
-          if (String(vidRes?.error || '').includes('CAPTCHA') || vidRes?.blockedByChallenge) {
-            console.error('[HALT] Anti-bot challenge detected. Stopping immediately for manual user verification.');
-            if (opts.push) syncToGitHub(pendingClips);
-            process.exit(3);
-          }
-          continue;
+        if (vidRes?.ok && fs.existsSync(rawMp4)) {
+          encodeCanonicalClip432x768(rawMp4, cOut, 5.2);
+          fs.copyFileSync(cOut, cShared);
+          pendingClips.push(cOut);
+          try { fs.unlinkSync(rawMp4); } catch {}
         }
-
-        encodeCanonicalClip432x768(rawMp4, clipOut, 5.2);
-        fs.copyFileSync(clipOut, sharedClipOut);
-        pendingClips.push(clipOut);
-        console.log(
-          `  ✓ Encoded Canonical Clip (432x768): ${Math.round(fs.statSync(clipOut).size / 1024)} KB`
-        );
-        try {
-          fs.unlinkSync(rawMp4);
-        } catch {}
-      }
-
-      processedSlots++;
-      rebuildMediaManifest();
-
-      if (opts.push && processedSlots % opts.syncEvery === 0) {
-        syncToGitHub(pendingClips.splice(0, pendingClips.length));
       }
     }
-    if (opts.limit > 0 && processedSlots >= opts.limit) break;
+
+    rebuildMediaManifest();
+    if (opts.push && processedCount > 0 && processedCount % opts.syncEvery === 0) {
+      syncToGitHub(pendingClips.splice(0, pendingClips.length));
+    }
   }
 
   if (opts.push) {
@@ -379,8 +422,7 @@ async function main() {
   } else {
     rebuildMediaManifest();
   }
-
-  console.log(`\n✅ Batch finished! Newly processed slots: ${processedSlots}`);
+  console.log(`\n✅ Completed Flow rollout pass! Newly processed portraits: ${processedCount}`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
