@@ -43,7 +43,7 @@ for (const n of WORLD_NATIONS) {
     assert.ok(slot, `Missing slot ${slotId} for ${n.iso2}`);
     const expectedGender = slotId.startsWith('female') ? 'female' : 'male';
     assert.equal(slot.gender, expectedGender, `Wrong gender on ${n.iso2}.${slotId}`);
-    assert.ok(slot.costumeEn.includes('STRICT HIP-UP MEDIUM SHOT'), `Missing framing lock on ${n.iso2}.${slotId}`);
+    assert.ok(slot.costumeEn.includes('THIGH-UP THREE-QUARTER MEDIUM-LONG PORTRAIT'), `Missing framing lock on ${n.iso2}.${slotId}`);
     assert.ok(slot.greetingMotionEn.includes('Static locked tripod camera'), `Missing tripod lock on ${n.iso2}.${slotId}`);
   }
 

@@ -436,7 +436,7 @@ function buildCharacterSlots(nation) {
   const greet = bespoke ? bespoke.greet : tpl.greet;
 
   const framingLock =
-    'Vertical 9:16 semi-realistic 8k studio portrait, STRICT HIP-UP MEDIUM SHOT (cropped cleanly at hip level — DO NOT show legs, knees, or full body; eye-line positioned at 24.5% from top edge with generous 16% clean warm-ivory sky headroom #FBF6EA above head/headdress, face occupies 15.5% of frame height, shoulders centered at 50% width spanning 54% of frame width, shot on 85mm f/1.8 portrait lens at fixed 1.9m distance).';
+    'Vertical 9:16 semi-realistic 8k studio portrait, THIGH-UP THREE-QUARTER MEDIUM-LONG PORTRAIT (camera at fixed 2.5m distance on 85mm lens, framed from generous 22% clean warm-ivory sky headroom #FBF6EA above head/headdress down to mid-thigh so face occupies 13.5% of vertical frame height and shoulders are centered with ample scenic margin on both left and right sides).';
 
   const bgLock = `Soft golden-hour sunlight over a dreamy out-of-focus bokeh backdrop of ${nation.landmarksEn} in ${nation.nameEn} with warm ivory upper sky margins (#FBF6EA), crisp studio rim lighting, photorealistic skin and fabric texture, zero text, zero watermark, zero flag overlay.`;
 

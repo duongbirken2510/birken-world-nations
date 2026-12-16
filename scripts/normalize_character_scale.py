@@ -271,28 +271,22 @@ def normalize_portrait(
     face_center_x = 0.65 * eye_mid_x + 0.35 * mouth_mid_x
 
     target_face_px = TARGET_H * TARGET_FACE_H_RATIO
-    scale = max(0.45, min(3.2, target_face_px / effective_face_h))
+    min_cover_scale = max(TARGET_W / float(w), TARGET_H / float(h))
+    scale = max(min_cover_scale, min(3.2, target_face_px / effective_face_h))
 
     target_eye_y_px = int(round(TARGET_H * TARGET_EYE_Y_RATIO))
     target_cx_px = int(round(TARGET_W * TARGET_CENTER_X_RATIO))
 
-    # Avoid bottom edge padding whenever <= 9% micro-zoom reaches the bottom frame cleanly
-    needed_below_eye = float(TARGET_H - target_eye_y_px)
-    avail_below_eye = max(1.0, float(h) - eye_mid_y)
-    min_scale_no_bot_pad = needed_below_eye / avail_below_eye
-    if min_scale_no_bot_pad > scale and min_scale_no_bot_pad <= scale * 1.09:
-        scale = min_scale_no_bot_pad
-
-    nw = max(16, int(round(w * scale)))
-    nh = max(16, int(round(h * scale)))
+    nw = max(TARGET_W, int(round(w * scale)))
+    nh = max(TARGET_H, int(round(h * scale)))
     interp = cv2.INTER_LANCZOS4 if scale >= 1.0 else cv2.INTER_AREA
     scaled = cv2.resize(img, (nw, nh), interpolation=interp)
 
     scaled_eye_y = eye_mid_y * scale
     scaled_cx = face_center_x * scale
 
-    x0 = int(round(scaled_cx - target_cx_px))
-    y0 = int(round(scaled_eye_y - target_eye_y_px))
+    x0 = max(0, min(nw - TARGET_W, int(round(scaled_cx - target_cx_px))))
+    y0 = max(0, min(nh - TARGET_H, int(round(scaled_eye_y - target_eye_y_px))))
 
     normalized = seamless_crop_with_bokeh_pad(scaled, x0, y0, TARGET_W, TARGET_H)
 
