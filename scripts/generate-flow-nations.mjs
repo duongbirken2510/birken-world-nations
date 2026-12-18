@@ -868,8 +868,14 @@ async function generateSingleVideoFromStartFrame(cdp, portraitPath, motionPrompt
 
   await cdp.clickCenter(tbRect);
   await sleep(180);
-  const fullMotionPrompt = `Vertical 9:16 video (keep exact 1:1 start-frame framing and character scale, ZERO camera zoom, ZERO pan): ${motionPrompt}`;
-  await cdp.send('Input.insertText', { text: fullMotionPrompt });
+  // Use neutral physical-only motion prompt (zero country/diplomatic/political nouns) because the Start-Frame
+  // already contains 100% of the cultural attire & landmark, avoiding Veo/Omni public-figure false positives!
+  const neutralMotionPrompt =
+    'Vertical 9:16 video (keep exact 1:1 start-frame framing and character scale, ZERO camera zoom, ZERO pan): ' +
+    'Static locked tripod camera, constant character scale. The person in the portrait stands gracefully in place, ' +
+    'blinks naturally, turns shoulders gently 6 degrees, offers a warm friendly greeting gesture and radiant smile ' +
+    'while clothing fabric sways softly in a light breeze. Smooth natural motion, 100% consistent face.';
+  await cdp.send('Input.insertText', { text: neutralMotionPrompt });
   await sleep(500);
 
   const subRect = await cdp.evalJs(`(() => {
@@ -904,6 +910,19 @@ async function generateSingleVideoFromStartFrame(cdp, portraitPath, motionPrompt
     if (approveRect) {
       await cdp.clickCenter(approveRect);
       await sleep(1500);
+    }
+
+    // Fast-fail / click Retry immediately if Flow displays a transient generation failure card ("refresh Thử lại")
+    const retryBtnRect = await cdp.evalJs(`(() => {
+      const b = [...document.querySelectorAll('button')].find((x) =>
+        /^refresh Thử lại$|^refresh Retry$/i.test(((x.innerText || '') + ' ' + (x.getAttribute('aria-label') || '')).replace(/\\s+/g, ' ').trim())
+      );
+      if (!b) return null;
+      const r = b.getBoundingClientRect();
+      return r.width > 4 ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
+    })()`);
+    if (retryBtnRect) {
+      throw new Error('FLOW_TRANSIENT_VIDEO_CARD_ERROR');
     }
 
     // Check daily video model quota + auto-switch if offered
