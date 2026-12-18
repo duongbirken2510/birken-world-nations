@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "updatedAt": "2026-12-18T12:13:27.925Z",
+  "updatedAt": "2026-12-18T12:18:27.775Z",
   "canonicalSpec": {
     "portraitWidth": 576,
     "portraitHeight": 1024,
@@ -529,8 +529,8 @@
       "sha16": "6ce0a67f7f57997d"
     },
     "br_female_1": {
-      "size": 134241,
-      "sha16": "00683e59a894db5e"
+      "size": 120894,
+      "sha16": "0d150cdcc5e4ac1d"
     },
     "br_female_2": {
       "size": 123914,
@@ -657,8 +657,8 @@
       "sha16": "c1bfcaed6a746f21"
     },
     "ma_female_1": {
-      "size": 172894,
-      "sha16": "269c40effc5ab94d"
+      "size": 145793,
+      "sha16": "3b4aeae9808c4983"
     },
     "ma_female_2": {
       "size": 146858,
@@ -1361,8 +1361,8 @@
       "sha16": "37589ea0f93b4d48"
     },
     "ua_female_1": {
-      "size": 165723,
-      "sha16": "70f212527d024f8f"
+      "size": 141216,
+      "sha16": "83ff9d286a1835b5"
     },
     "ua_female_2": {
       "size": 169881,
@@ -1629,16 +1629,16 @@
       "sha16": "ebaf08d555ca7cb2"
     },
     "mc_male_2": {
-      "size": 91421,
-      "sha16": "72c944fad6fe1b57"
+      "size": 108335,
+      "sha16": "3e5eba75aa936ee7"
     },
     "li_female_1": {
       "size": 83179,
       "sha16": "52b3fc3dc22df6ad"
     },
     "li_female_2": {
-      "size": 88376,
-      "sha16": "0111cca16d38198b"
+      "size": 108194,
+      "sha16": "8373a1b62bf6bfa5"
     },
     "li_male_1": {
       "size": 95288,
@@ -1741,8 +1741,8 @@
       "sha16": "992699b89ddeef77"
     },
     "cl_male_2": {
-      "size": 83095,
-      "sha16": "835cca68587dda75"
+      "size": 105432,
+      "sha16": "6c1d90830bb2a1c1"
     },
     "ve_female_1": {
       "size": 116979,
@@ -1793,8 +1793,8 @@
       "sha16": "826adbc96208c410"
     },
     "uy_female_1": {
-      "size": 111045,
-      "sha16": "a0e56994f061e8a9"
+      "size": 142934,
+      "sha16": "15fb850507ce03c8"
     },
     "uy_female_2": {
       "size": 124883,
@@ -3105,8 +3105,8 @@
       "sha16": "fddd08bc02f6d769"
     },
     "bj_female_1": {
-      "size": 136871,
-      "sha16": "dbe0d5d645e3790f"
+      "size": 119141,
+      "sha16": "2e25ddd572cbb15f"
     },
     "bj_female_2": {
       "size": 158638,
