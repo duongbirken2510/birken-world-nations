@@ -201,6 +201,7 @@ class FlowPageCdpClient {
     this.ws = null;
     this.nextId = 1;
     this.pending = new Map();
+    this.eventHandlers = new Set();
   }
 
   static async recycleFreshFlowTab(port = CDP_PORT) {
@@ -250,6 +251,12 @@ class FlowPageCdpClient {
             this.pending.delete(msg.id);
             if (msg.error) j(new Error(msg.error.message || JSON.stringify(msg.error)));
             else r(msg.result);
+          } else if (msg.method) {
+            for (const fn of this.eventHandlers) {
+              try {
+                fn(msg);
+              } catch {}
+            }
           }
         } catch {}
       };
@@ -262,7 +269,26 @@ class FlowPageCdpClient {
     });
     await this.send('Runtime.enable');
     await this.send('Page.enable');
+    await this.send('DOM.enable').catch(() => {});
     await this.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+  }
+
+  waitForEvent(methodName, timeoutMs = 8000) {
+    return new Promise((resolve) => {
+      let timer = null;
+      const handler = (msg) => {
+        if (msg.method === methodName) {
+          if (timer) clearTimeout(timer);
+          this.eventHandlers.delete(handler);
+          resolve(msg.params || {});
+        }
+      };
+      this.eventHandlers.add(handler);
+      timer = setTimeout(() => {
+        this.eventHandlers.delete(handler);
+        resolve(null);
+      }, timeoutMs);
+    });
   }
 
   close() {
@@ -599,7 +625,7 @@ async function submitFlowImagePrompt(cdp, promptText) {
     // Auto-detect Flow daily model quota prompt and click "Switch to Nano Banana Pro / 2.1 / 2 Lite"
     const quotaState = await cdp.evalJs(`(() => {
       const tail = ((document.body && document.body.innerText) || '').slice(-1600);
-      if (!/reached your daily image limit|hạn mức hình ảnh hằng ngày/i.test(tail)) {
+      if (!/reached your daily (?:image )?limit|hạn mức hình ảnh hằng ngày/i.test(tail)) {
         return { hit: false };
       }
       const radios = [...document.querySelectorAll('[role="radio"], button, label')].filter((el) => {
@@ -723,17 +749,240 @@ async function generateGenderPairForNation(cdp, prompt1, prompt2, out1, out2, fo
     }
   }
 
-  // Final fallback without --strict only if both prompts somehow drew close-ups
+  // Final retry pass STILL enforcing --strict so ZERO close-up outliers can ever enter the repository!
   if (need1 || need2) {
-    const bases = await submitFlowImagePrompt(cdp, prompt2);
+    const extraWidePrompt = `WIDE FULL-LENGTH ENVIRONMENTAL PORTRAIT FROM 4.0 METERS AWAY (head-to-ankles framing, compact face ~10% of frame height, NO close-up): ${prompt2}`;
+    const bases = await submitFlowImagePrompt(cdp, extraWidePrompt);
     for (const base of bases) {
       if (!need1 && !need2) break;
       const targetOut = need1 ? out1 : out2;
-      await normalizeAndSavePortrait(cdp, base, targetOut, existingHashes, false);
-      if (targetOut === out1) need1 = false;
-      else need2 = false;
+      try {
+        await normalizeAndSavePortrait(cdp, base, targetOut, existingHashes, true);
+        if (targetOut === out1) need1 = false;
+        else need2 = false;
+      } catch {}
     }
   }
+}
+
+function encodeCanonicalClip432x768(rawMp4Path, outMp4Path, trimSeconds = 5.2) {
+  const filterComplex =
+    `[0:v]trim=0:${trimSeconds.toFixed(2)},setpts=PTS-STARTPTS,` +
+    `scale=432:768:force_original_aspect_ratio=increase:flags=lanczos,crop=432:768,fps=24,setsar=1,` +
+    `split=2[fwd][rev0];[rev0]reverse[rev];[fwd][rev]concat=n=2:v=1:a=0[vout]`;
+
+  const res = spawnSync(
+    'ffmpeg',
+    [
+      '-y',
+      '-v',
+      'error',
+      '-i',
+      rawMp4Path,
+      '-filter_complex',
+      filterComplex,
+      '-map',
+      '[vout]',
+      '-an',
+      '-c:v',
+      'libx264',
+      '-preset',
+      'medium',
+      '-crf',
+      '25',
+      '-pix_fmt',
+      'yuv420p',
+      '-movflags',
+      '+faststart',
+      outMp4Path,
+    ],
+    { encoding: 'utf8' }
+  );
+  if (res.status !== 0) {
+    throw new Error(`FFmpeg 432x768 encode failed: ${res.stderr}`);
+  }
+}
+
+async function generateSingleVideoFromStartFrame(cdp, portraitPath, motionPrompt, outVideoPath, stagingVideoPath) {
+  const gate = await inspectGate(cdp);
+  if (!gate?.ok) throw new Error(gate?.reason || 'AUTH_OR_CHALLENGE_GATE');
+
+  // Navigate cleanly to Google Flow home and open "Animate Image / Tạo ảnh động"
+  await cdp.send('Page.navigate', { url: 'https://flow.google.com/' });
+  await sleep(3200);
+
+  const animRect = await cdp.evalJs(`(() => {
+    const b = [...document.querySelectorAll('button')].find((x) =>
+      /Animate Image|Tạo ảnh động/i.test(((x.innerText || '') + ' ' + (x.getAttribute('aria-label') || '')).trim())
+    );
+    if (!b) return null;
+    const r = b.getBoundingClientRect();
+    return r.width > 4 ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
+  })()`);
+  if (!animRect) throw new Error('ANIMATE_IMAGE_QUICK_ACTION_NOT_FOUND');
+
+  await cdp.clickCenter(animRect);
+  await sleep(1300);
+
+  // Intercept file chooser and attach exact 576x1024 canonical portrait as Start Frame
+  await cdp.send('Page.setInterceptFileChooserDialog', { enabled: true });
+  let attached = false;
+  try {
+    const addImgRect = await cdp.evalJs(`(() => {
+      const b = [...document.querySelectorAll('button')].find((x) =>
+        /Thêm hình ảnh|Add your image/i.test(((x.innerText || '') + ' ' + (x.getAttribute('aria-label') || '')).trim())
+      );
+      if (!b) return null;
+      const r = b.getBoundingClientRect();
+      return r.width > 4 ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
+    })()`);
+    if (!addImgRect) throw new Error('ADD_IMAGE_BUTTON_NOT_FOUND');
+
+    const chooserPromise = cdp.waitForEvent('Page.fileChooserOpened', 6000);
+    await cdp.clickCenter(addImgRect);
+    const chooserEv = await chooserPromise;
+    if (!chooserEv?.backendNodeId) throw new Error('FILE_CHOOSER_NOT_OPENED');
+
+    await cdp.send('DOM.setFileInputFiles', {
+      backendNodeId: chooserEv.backendNodeId,
+      files: [path.resolve(portraitPath)],
+    });
+    await sleep(1500);
+    attached = await cdp.evalJs(`[...document.querySelectorAll('img')].some((i) => (i.src || '').startsWith('blob:'))`);
+  } finally {
+    await cdp.send('Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {});
+  }
+
+  if (!attached) throw new Error('START_FRAME_BLOB_NOT_ATTACHED');
+
+  // Focus motion textbox, insert locked-scale motion prompt, and click Submit
+  const tbRect = await cdp.evalJs(`(() => {
+    const isVis = (el) => { const r = el.getBoundingClientRect(); return r.width > 20 && r.height > 12; };
+    const boxes = [...document.querySelectorAll('div[role="textbox"], textarea')].filter(isVis);
+    const tb = boxes[boxes.length - 1];
+    if (!tb) return null;
+    const r = tb.getBoundingClientRect();
+    return { x: r.left, y: r.top, width: r.width, height: r.height };
+  })()`);
+  if (!tbRect) throw new Error('VIDEO_MOTION_TEXTBOX_NOT_FOUND');
+
+  await cdp.clickCenter(tbRect);
+  await sleep(180);
+  const fullMotionPrompt = `Vertical 9:16 video (keep exact 1:1 start-frame framing and character scale, ZERO camera zoom, ZERO pan): ${motionPrompt}`;
+  await cdp.send('Input.insertText', { text: fullMotionPrompt });
+  await sleep(500);
+
+  const subRect = await cdp.evalJs(`(() => {
+    const subs = [...document.querySelectorAll('button[type="submit"], button.generate-icon-button')];
+    const s = subs[subs.length - 1];
+    if (!s || s.disabled) return null;
+    const r = s.getBoundingClientRect();
+    return r.width > 4 ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
+  })()`);
+  if (!subRect) throw new Error('VIDEO_SUBMIT_BUTTON_NOT_READY');
+  await cdp.clickCenter(subRect);
+
+  // Poll up to 4 minutes: auto-click "Always approve / Approve", detect quota limits, and wait for <flow-video-tile>
+  const deadline = Date.now() + 240_000;
+  let videoCdnUrl = '';
+
+  while (Date.now() < deadline) {
+    await sleep(3500);
+    const midGate = await inspectGate(cdp);
+    if (!midGate?.ok) throw new Error(midGate?.reason || 'CAPTCHA_CHALLENGE_DETECTED');
+
+    // Auto-approve agent confirmation if prompted
+    const approveRect = await cdp.evalJs(`(() => {
+      const btns = [...document.querySelectorAll('button')];
+      const b =
+        btns.find((x) => /Luôn phê duyệt|Always approve/i.test(((x.innerText || '') + ' ' + (x.getAttribute('aria-label') || '')).trim())) ||
+        btns.find((x) => /^check Phê duyệt$|^check Approve$/i.test(((x.innerText || '') + ' ' + (x.getAttribute('aria-label') || '')).trim()));
+      if (!b) return null;
+      const r = b.getBoundingClientRect();
+      return r.width > 4 ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
+    })()`);
+    if (approveRect) {
+      await cdp.clickCenter(approveRect);
+      await sleep(1500);
+    }
+
+    // Check daily video model quota + auto-switch if offered
+    const quotaState = await cdp.evalJs(`(() => {
+      const tail = ((document.body && document.body.innerText) || '').slice(-1600);
+      if (!/reached your daily .*limit|hạn mức .*hằng ngày/i.test(tail)) return { hit: false };
+      const sw = [...document.querySelectorAll('[role="radio"], button, label')].filter((el) => {
+        const txt = ((el.innerText || '') + ' ' + (el.getAttribute('aria-label') || '')).trim();
+        const r = el.getBoundingClientRect();
+        return r.width > 20 && r.height > 16 && /Switch to|Chuyển sang/i.test(txt);
+      });
+      if (!sw.length) return { hit: true, switchRect: null };
+      const target = sw[sw.length - 1];
+      const r = target.getBoundingClientRect();
+      return {
+        hit: true,
+        label: (target.innerText || '').replace(/\\s+/g, ' ').trim(),
+        switchRect: { x: r.left, y: r.top, width: r.width, height: r.height },
+      };
+    })()`);
+    if (quotaState?.hit) {
+      if (quotaState.switchRect) {
+        console.log(`    🔄 Video model quota reached -> auto-clicking "${quotaState.label}"...`);
+        await cdp.clickCenter(quotaState.switchRect);
+        await sleep(3000);
+        continue;
+      }
+      throw new Error('ALL_VIDEO_MODELS_DAILY_QUOTA_REACHED');
+    }
+
+    // Check if <flow-video-tile> thumbnail is rendered -> click it to mount <video src="https://flow-content.google/video/...">
+    const tileRect = await cdp.evalJs(`(() => {
+      const tile = document.querySelector('flow-video-tile');
+      if (!tile) return null;
+      const img = tile.querySelector('img');
+      if (!img || !(img.currentSrc || img.src)) return null;
+      const r = tile.getBoundingClientRect();
+      return r.width > 20 ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
+    })()`);
+
+    if (tileRect) {
+      await cdp.clickCenter(tileRect);
+      for (let w = 0; w < 10; w++) {
+        await sleep(1000);
+        const src = await cdp.evalJs(`(() => {
+          const v = document.querySelector('video');
+          return (v && (v.currentSrc || v.src)) || '';
+        })()`);
+        if (src && /^https?:\/\//i.test(src)) {
+          videoCdnUrl = src;
+          break;
+        }
+      }
+      if (videoCdnUrl) break;
+    }
+  }
+
+  if (!videoCdnUrl) throw new Error('NO_VIDEO_URL_RETURNED');
+
+  const rawMp4 = path.join(RAW_DIR, `${path.basename(outVideoPath, '.mp4')}.raw.mp4`);
+  const dlRes = await fetch(videoCdnUrl, { signal: AbortSignal.timeout(60_000) });
+  if (!dlRes.ok) throw new Error(`CDN video fetch HTTP ${dlRes.status}`);
+  const rawBuf = Buffer.from(await dlRes.arrayBuffer());
+  if (rawBuf.length < 40_000) throw new Error(`Raw video too small (${rawBuf.length} bytes)`);
+  fs.writeFileSync(rawMp4, rawBuf);
+
+  try {
+    encodeCanonicalClip432x768(rawMp4, outVideoPath, 5.2);
+  } finally {
+    try {
+      fs.unlinkSync(rawMp4);
+    } catch {}
+  }
+
+  if (!fs.existsSync(outVideoPath) || fs.statSync(outVideoPath).size < 25_000) {
+    throw new Error(`Encoded 432x768 MP4 invalid: ${outVideoPath}`);
+  }
+  fs.copyFileSync(outVideoPath, stagingVideoPath);
+  fs.copyFileSync(outVideoPath, path.join(SHARED_CACHE_CLIPS_DIR, path.basename(outVideoPath)));
 }
 
 async function main() {
@@ -752,7 +1001,9 @@ async function main() {
       process.exit(2);
     }
 
-    await ensureCreateImage916Chat(cdp, false);
+    if (opts.stage === 'portraits' || opts.stage === 'both') {
+      await ensureCreateImage916Chat(cdp, false);
+    }
 
     const { nations } = JSON.parse(fs.readFileSync(DATA_PATH, 'utf8'));
     let targetNations = [...nations].sort((a, b) => a.waveTier - b.waveTier || a.nationNo - b.nationNo);
@@ -766,6 +1017,103 @@ async function main() {
       targetNations = targetNations.filter((n) => wanted.has(n.iso2) || wanted.has(n.id.toUpperCase()));
     } else if (opts.wave > 0) {
       targetNations = targetNations.filter((n) => n.waveTier === opts.wave);
+    }
+
+    if (opts.stage === 'videos') {
+      let completedVideoNations = 0;
+      let clipsSinceRecycle = 0;
+      const pendingUploadClips = [];
+
+      for (const nation of targetNations) {
+        if (opts.limitNations > 0 && completedVideoNations >= opts.limitNations) break;
+
+        const slotsToBuild = ['female_1', 'female_2', 'male_1', 'male_2'].filter((slotId) => {
+          const vFile = path.join(VIDEOS_DIR, `${nation.id}_${slotId}.mp4`);
+          return opts.force || !fs.existsSync(vFile) || fs.statSync(vFile).size < 25_000;
+        });
+        if (slotsToBuild.length === 0) continue;
+
+        console.log(
+          `\n🎬 [${nation.iso2} ${nation.primaryDialCode}] ${nation.nameEn} (${nation.nameVi}) — Generating ${slotsToBuild.length} canonical 432x768 video(s)...`
+        );
+        const nationStart = Date.now();
+
+        for (const slotId of slotsToBuild) {
+          if (clipsSinceRecycle >= 8) {
+            console.log('  ♻️ Recycling fresh Google Flow tab (every 8 videos) to release renderer RAM...');
+            cdp.close();
+            cdp = await FlowPageCdpClient.recycleFreshFlowTab(CDP_PORT);
+            clipsSinceRecycle = 0;
+          }
+
+          const key = `${nation.id}_${slotId}`;
+          const portraitPath = path.join(PORTRAITS_DIR, `${key}.jpg`);
+          if (!fs.existsSync(portraitPath)) {
+            console.warn(`  ⚠️ Missing canonical portrait ${key}.jpg — skipping video.`);
+            continue;
+          }
+          const outVid = path.join(VIDEOS_DIR, `${key}.mp4`);
+          const stagingVid = path.join(CLIPS_STAGING_DIR, `${key}.mp4`);
+
+          let tries = 0;
+          while (tries < 2) {
+            try {
+              const t0 = Date.now();
+              await generateSingleVideoFromStartFrame(
+                cdp,
+                portraitPath,
+                nation.characters[slotId].greetingMotionEn,
+                outVid,
+                stagingVid
+              );
+              clipsSinceRecycle += 1;
+              pendingUploadClips.push(outVid);
+              const kb = Math.round(fs.statSync(outVid).size / 1024);
+              console.log(`  ✅ ${key}.mp4 (432x768, ${kb} KB) ready in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+              break;
+            } catch (err) {
+              const msg = String(err?.message || err);
+              if (msg.includes('ALL_VIDEO_MODELS_DAILY_QUOTA_REACHED')) {
+                console.log('[QUOTA_PAUSE] Daily video quota reached. Uploading completed clips & saving checkpoint.');
+                syncToGitHub(pendingUploadClips.splice(0, pendingUploadClips.length));
+                process.exit(0);
+              }
+              if (msg.includes('CAPTCHA') || msg.includes('SIGNED_OUT')) {
+                console.error(`[STOP] Halted due to auth/challenge gate: ${msg}`);
+                syncToGitHub(pendingUploadClips.splice(0, pendingUploadClips.length));
+                process.exit(2);
+              }
+              tries += 1;
+              console.warn(`  ⚠️ Retry ${tries}/2 on ${key}.mp4 after error: ${msg}`);
+              cdp.close();
+              cdp = await FlowPageCdpClient.recycleFreshFlowTab(CDP_PORT);
+              clipsSinceRecycle = 0;
+            }
+          }
+        }
+
+        const all4Ready = ['female_1', 'female_2', 'male_1', 'male_2'].every((s) =>
+          fs.existsSync(path.join(VIDEOS_DIR, `${nation.id}_${s}.mp4`))
+        );
+        if (all4Ready) {
+          completedVideoNations += 1;
+          const manifest = rebuildMediaManifest();
+          console.log(
+            `  🎉 Completed all 4 videos for ${nation.iso2} in ${((Date.now() - nationStart) / 1000).toFixed(1)}s! Total clips: ${manifest.totals.readyClips}/784.`
+          );
+          if (opts.push && completedVideoNations % opts.syncEveryNations === 0) {
+            syncToGitHub(pendingUploadClips.splice(0, pendingUploadClips.length));
+          }
+        }
+      }
+
+      if (opts.push) {
+        syncToGitHub(pendingUploadClips.splice(0, pendingUploadClips.length));
+      } else {
+        rebuildMediaManifest();
+      }
+      console.log(`\n🏁 Video rollout batch complete! Newly completed nations: ${completedVideoNations}`);
+      return;
     }
 
     let completedNationsInRun = 0;
